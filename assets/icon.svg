@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="ocean" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#111d2e"/>
+      <stop offset=".36" stop-color="#051839"/>
+      <stop offset=".66" stop-color="#0a3361"/>
+      <stop offset=".86" stop-color="#0c629a"/>
+      <stop offset="1" stop-color="#1387c8"/>
+    </linearGradient>
+    <clipPath id="disc"><circle cx="128" cy="128" r="128"/></clipPath>
+  </defs>
+  <circle cx="128" cy="128" r="128" fill="url(#ocean)"/>
+  <g clip-path="url(#disc)" fill="#fff">
+    <path fill-rule="evenodd" d="M81 144 116 96A55 55 0 1 1 171 148L121 183A37 37 0 1 1 81 144Z
+      M214 93a43 43 0 1 0-86 0 43 43 0 1 0 86 0Z
+      M114 181a30 30 0 1 0-60 0 30 30 0 1 0 60 0Z"/>
+    <path d="M-5 112 93 159A24 24 0 1 1 74 203L-5 168Z"/>
+    <path fill-rule="evenodd" d="M206 93a35 35 0 1 1-70 0 35 35 0 1 1 70 0Z
+      M154 115V71H173C184 71 190 76 190 86 190 92 187 97 181 99L192 115H178L169 101H166V115Z
+      M166 81V91H173Q179 91 179 86T173 81Z"/>
+  </g>
+</svg>

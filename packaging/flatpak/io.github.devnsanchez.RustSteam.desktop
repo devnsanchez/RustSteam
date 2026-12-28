@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RustSteam
+Comment=An unofficial native Steam desktop client
+Exec=ruststeam
+Icon=io.github.devnsanchez.RustSteam
+Terminal=false
+Categories=Game;
+StartupWMClass=RustSteam

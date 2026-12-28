@@ -1,0 +1,67 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="RustSteam" Manufacturer="devnsanchez" Language="1036" Codepage="1252"
+           Version="$(var.Version)" UpgradeCode="53A789D8-506E-56F5-9BF6-8F2FB6AEC513" Scope="perUser" InstallerVersion="500" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="Une version plus récente de RustSteam est déjà installée." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Icon Id="RustSteam.exe" SourceFile="$(var.Root)\assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="RustSteam.exe" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="RustSteam">
+          <Component Id="File1" Guid="DBD237E3-829C-5F34-86AC-8AA1C13CBF3D">
+            <File Id="Exe1" Source="$(var.Dist)\ruststeam.exe" />
+            <RegistryValue Root="HKCU" Key="Software\RustPilot\Installations\aurora" Name="Version" Type="string" Value="[ProductVersion]" KeyPath="yes" />
+            <RemoveFolder Id="RemoveAppDir" Directory="INSTALLFOLDER" On="uninstall" />
+            <RemoveFolder Id="RemoveParent" Directory="ProgramsDir" On="uninstall" />
+          </Component>
+          <Component Id="File2" Guid="B515F917-3044-5290-9C53-3CE76A703823">
+            <File Id="Exe2" Source="$(var.Dist)\LICENSE" />
+            <RegistryValue Root="HKCU" Key="Software\RustPilot\Installations\aurora" Name="File2" Type="string" Value="[#Exe2]" KeyPath="yes" />
+          </Component>
+          <Component Id="File3" Guid="00701F28-CAFC-5BFB-BDF1-E40F5C373833">
+            <File Id="Exe3" Source="$(var.Dist)\SDL3-LICENSE.txt" />
+            <RegistryValue Root="HKCU" Key="Software\RustPilot\Installations\aurora" Name="File3" Type="string" Value="[#Exe3]" KeyPath="yes" />
+          </Component>
+          <Component Id="File4" Guid="B203FCB2-ACCC-5334-80FD-8FA9CE08FD7F">
+            <File Id="Exe4" Source="$(var.Dist)\SDL3.dll" />
+            <RegistryValue Root="HKCU" Key="Software\RustPilot\Installations\aurora" Name="File4" Type="string" Value="[#Exe4]" KeyPath="yes" />
+          </Component>
+          <Component Id="File5" Guid="CAF6BB7F-6C9B-52D2-9D0E-4DCC1486009A">
+            <File Id="Exe5" Source="$(var.Dist)\ruststeam-html-helper.exe" />
+            <RegistryValue Root="HKCU" Key="Software\RustPilot\Installations\aurora" Name="File5" Type="string" Value="[#Exe5]" KeyPath="yes" />
+          </Component>
+          <Component Id="File6" Guid="893AEAFF-512B-5C74-BA63-74FA0C20DBD8">
+            <File Id="Exe6" Source="$(var.Dist)\steamclient.dll" />
+            <RegistryValue Root="HKCU" Key="Software\RustPilot\Installations\aurora" Name="File6" Type="string" Value="[#Exe6]" KeyPath="yes" />
+          </Component>
+          <Component Id="File7" Guid="11DAB970-1564-52BC-9D1C-A76D93D7F3B5">
+            <File Id="Exe7" Source="$(var.Dist)\steamclient32.dll" />
+            <RegistryValue Root="HKCU" Key="Software\RustPilot\Installations\aurora" Name="File7" Type="string" Value="[#Exe7]" KeyPath="yes" />
+          </Component>
+          <Component Id="File8" Guid="75B3D414-F86B-50B7-844E-E7B1DA09ABAD">
+            <File Id="Exe8" Source="$(var.Dist)\steamhost.exe" />
+            <RegistryValue Root="HKCU" Key="Software\RustPilot\Installations\aurora" Name="File8" Type="string" Value="[#Exe8]" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="1E8CC73B-87DB-5C0A-A917-727ED9B993F7">
+        <Shortcut Id="LaunchApp" Name="RustSteam" Icon="RustSteam.exe" IconIndex="0" Target="[#Exe1]" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\RustPilot\Installations\aurora" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="App" Level="1">
+      <ComponentRef Id="File1" />
+      <ComponentRef Id="File2" />
+      <ComponentRef Id="File3" />
+      <ComponentRef Id="File4" />
+      <ComponentRef Id="File5" />
+      <ComponentRef Id="File6" />
+      <ComponentRef Id="File7" />
+      <ComponentRef Id="File8" />
+      <ComponentRef Id="StartMenu" />
+    </Feature>
+  </Package>
+</Wix>

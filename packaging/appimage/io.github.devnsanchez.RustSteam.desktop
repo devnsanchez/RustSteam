@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RustSteam
+GenericName=Steam client
+Comment=Unofficial Steam client written in Rust
+Exec=ruststeam
+Icon=io.github.devnsanchez.RustSteam
+Terminal=false
+Categories=Game;
+StartupWMClass=RustSteam

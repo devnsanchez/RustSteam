@@ -1,0 +1,7 @@
+/target
+/update-out/
+/Sauvegardes/
+**/*.rs.bk
+.DS_Store
+*.log
+/media/

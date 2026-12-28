@@ -1,0 +1,41 @@
+<img src="assets/icon.svg" width="88" alt="Logo RustSteam">
+
+# RustSteam
+
+**Windows x64 · 1.0.4** · [Télécharger le MSI Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
+
+RustSteam Desktop adopte les surfaces anthracite et les commandes de la suite RustApps. Il conserve la navigation bleue sur deux rangées, la liste compacte des jeux, les rangées de jaquettes et la barre des téléchargements de Steam. Le « R » au centre de la roue distingue le client RustSteam. Pour retrouver le style précédent, activez **RustSteam · Graphite** dans **Paramètres → Apparence**. Le style des profils se règle séparément dans **Paramètres → Bibliothèque**.
+
+Ce client Steam natif pour Windows conserve les préférences et la file de téléchargements de chaque profil Steam. Le clic droit sur l’icône Windows donne accès aux cinq jeux récents du profil. Pour les jeux qui le nécessitent, RustSteam vérifie le compte sélectionné avant de passer par le client Steam officiel.
+
+Ouvrez **RustSteam** depuis Démarrer. Avec l’option **Réduire dans la zone de notification**, la croix masque la fenêtre. Une session Steam connectée peut alors recevoir les messages et alertes autorisés. Cliquez sur l’icône près de l’horloge pour rouvrir RustSteam ou faites un clic droit pour choisir **Quitter RustSteam**.
+
+Dans **Paramètres → Interface** ou **Compte** dans Big Picture, **Démarrer avec Windows** lance RustSteam à l’ouverture de votre session Windows. Ce choix est indépendant de la fermeture dans la zone de notification et du compte Steam. Il ne change pas lorsque vous passez d’un profil à l’autre. Les sessions de démonstration et les fenêtres de test séparées ne modifient pas le démarrage.
+
+Pour [mettre à jour cette édition Windows](docs/RustPilot.md), ouvrez le menu **RustSteam** ou **Paramètres → À propos**, puis choisissez **Mettre à jour**. RustSteam utilise l’assistant livré avec RustApps, puis la CLI RustPilot du compte. Une fois la mise à jour confirmée, l’assistant demande une fermeture normale, vérifie le MSI et relance le client. Les transferts et les jeux en cours empêchent la fermeture.
+
+## Installation et mise à jour
+
+L’installateur Windows par utilisateur place `ruststeam.exe` et ses composants dans `%LOCALAPPDATA%\Programs\RustSteam`. Pour installer une nouvelle version, attendez la fin des téléchargements et quittez le client via son menu. La croix peut le laisser actif dans la zone de notification.
+
+Les chemins de stockage existants et l’identifiant de connexion RustPilot `aurora` restent compatibles. Le programme réutilise les comptes enregistrés et les préférences. Conservez les fichiers de configuration et les sauvegardes lors d’une mise à jour.
+
+## Compiler sous Windows
+
+Avec Rust stable MSVC x64 et les outils de compilation Visual C++, exécutez depuis la racine du dépôt les commandes suivantes.
+
+```powershell
+cargo build --locked --release -p ruststeam --bin ruststeam
+cargo build --locked --release -p html_helper --bin ruststeam-html-helper
+.\maintenance\Tests.ps1
+```
+
+[Build-Update.ps1](tools/Build-Update.ps1) prépare les deux exécutables du dossier `update-out`. [Build-Installer.ps1](tools/Build-Installer.ps1) ajoute les dépendances vérifiées et construit le MSI. Le préfixe de fichier `RustPilot-aurora-` est celui du canal historique de mise à jour.
+
+Le logo monochrome se trouve dans [ruststeam.svg](crates/ui/assets/ruststeam.svg). Les fenêtres et la zone de notification utilisent [icon.svg](assets/icon.svg). Pour régénérer les ressources Windows, exécutez `cargo run -p ui --example icon_png -- target/icons` puis copiez `icon-256.png` et `icon.ico` dans `assets`.
+
+## Origine et licences
+
+RustSteam est une édition indépendante issue d’[Aurora 1.0.0-rc8](https://github.com/mollie2999/Aurora) et de [SteamInRust](https://github.com/madonchik123/SteamInRust). La [documentation du projet d’origine](docs/README-amont.md) décrit ses versions, captures et mesures historiques. Ses téléchargements correspondent au client d’origine.
+
+[Licence MIT](LICENSE). Steam est une marque de Valve Corporation. RustSteam n’est pas affilié à Valve.
