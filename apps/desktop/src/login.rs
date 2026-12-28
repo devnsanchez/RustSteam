@@ -200,9 +200,7 @@ fn language(app: &mut SteamApp, ui: &mut Ui, t: &Theme) {
 }
 
 fn background(ui: &Ui, t: &Theme, rect: Rect, round: egui::CornerRadius) {
-    if t.steam_desktop() {
-        w::gradient_rounded(ui.painter(), rect, Color32::from_rgb(35, 40, 48), Color32::from_rgb(23, 26, 33), false, round);
-    } else {
+    if !t.suite_palette() {
         w::gradient_rounded(ui.painter(), rect, w::mix(t.bg, t.accent, 0.16), t.bg, false, round);
     }
 }
@@ -246,7 +244,7 @@ fn signing_in(app: &mut SteamApp, ui: &mut Ui, t: &Theme) {
 
 fn label(ui: &mut Ui, t: &Theme, text: &str, highlight: bool) -> egui::Id {
     let caption = if t.steam_desktop() {
-        let color = if highlight { Color32::from_rgb(85, 181, 255) } else { t.text_dim };
+        let color = if highlight { t.accent } else { t.text_dim };
         w::text_semibold(text.to_uppercase(), 11.5, color).extra_letter_spacing(0.35)
     } else {
         w::caption_text(t, text)
@@ -264,10 +262,9 @@ pub(crate) fn account_action(ui: &mut Ui, t: &Theme, label: &str, width: f32, he
             .fill(t.accent).corner_radius(t.corner_small()));
     }
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let corners = CornerRadius::same(2);
-    w::gradient_rounded(ui.painter(), rect, Color32::from_rgb(13, 135, 205),
-        Color32::from_rgb(26, 75, 204), true, corners);
-    let button = egui::Button::new(w::text_semibold(label, 16.0, Color32::WHITE))
+    let corners = t.corner_small();
+    ui.painter().rect_filled(rect, corners, t.accent);
+    let button = egui::Button::new(w::text_semibold(label, 16.0, t.on_accent))
         .fill(Color32::TRANSPARENT).stroke(egui::Stroke::NONE).corner_radius(corners);
     let response = ui.place(rect, button);
     if response.is_pointer_button_down_on() {
@@ -276,7 +273,7 @@ pub(crate) fn account_action(ui: &mut Ui, t: &Theme, label: &str, width: f32, he
         ui.painter().rect_filled(rect, corners, Color32::from_white_alpha(22));
     }
     if response.has_focus() {
-        ui.painter().rect_stroke(rect.expand(2.0), corners, egui::Stroke::new(1.5, t.text), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(rect.expand(2.0), corners, egui::Stroke::new(2.0, t.focus_ink()), egui::StrokeKind::Outside);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

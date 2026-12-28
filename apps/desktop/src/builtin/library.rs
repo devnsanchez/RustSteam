@@ -1988,7 +1988,7 @@ impl Library {
                         let sel = self.selected == Some(e.app_id);
                         let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
                         if sel {
-                            let fill = if t.suite_style() { w::active_fill(t) } else { t.accent.gamma_multiply(0.16) };
+                            let fill = if t.suite_palette() { w::active_fill(t) } else { t.accent.gamma_multiply(0.16) };
                             ui.painter().rect_filled(rect, t.corner_small(), fill);
                             w::selection_mark(ui, t, rect, false);
                         } else if hover > 0.0 {
@@ -4190,7 +4190,7 @@ fn home_button(ui: &mut Ui, t: &Theme, selected: bool, width: f32) -> egui::Resp
     let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), selected, 0.15);
     let base = w::mix(t.raised, t.surface_hover, sel);
-    let fill = if selected && t.suite_style() { w::active_fill(t) } else { w::mix(base, w::mix(t.surface_hover, t.text, 0.12), hover) };
+    let fill = if selected && t.suite_palette() { w::active_fill(t) } else { w::mix(base, w::mix(t.surface_hover, t.text, 0.12), hover) };
     let color = w::mix(t.text_dim, t.text, sel.max(hover));
     let p = ui.painter();
     p.rect_filled(rect, t.corner_small(), fill);

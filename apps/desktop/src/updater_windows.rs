@@ -57,16 +57,17 @@ fn assistant(startup: bool) -> Option<Command> {
     Some(command(&path, startup))
 }
 
-/// Only the primary, non-demo Windows UI reaches this point. Let RustPilot
-/// check GitHub independently, even if it is absent or the network is down.
+/// Only the primary, non-demo Windows UI reaches this point. A sleeping
+/// worker also covers sessions running in the tray, without waking egui.
 #[cfg(not(test))]
 pub fn check_on_startup() {
     let _ = std::thread::Builder::new()
-        .name("ruststeam-update-startup".into())
-        .spawn(|| {
+        .name("ruststeam-update-check".into())
+        .spawn(|| loop {
             if let Some(mut cmd) = assistant(true) {
-                let _ = cmd.spawn();
+                let _ = cmd.status();
             }
+            std::thread::sleep(std::time::Duration::from_secs(6 * 60 * 60));
         });
 }
 

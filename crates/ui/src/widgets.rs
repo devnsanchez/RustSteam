@@ -903,14 +903,14 @@ fn control_height(t: &Theme, height: f32) -> f32 {
 }
 
 pub fn focus_ring(ui: &Ui, t: &Theme, response: &Response, rect: Rect) {
-    if (t.widget_style == WidgetStyle::Adwaita || t.suite_style() || t.steam_desktop()) && response.has_focus() && ui.is_enabled() {
+    if (t.widget_style == WidgetStyle::Adwaita || t.suite_palette()) && response.has_focus() && ui.is_enabled() {
         ui.painter().rect_stroke(rect.expand(2.0), t.corner_small(), Stroke::new(2.0, t.focus_ink()), StrokeKind::Outside);
     }
 }
 
 /// Painted within the allocated bounds, independent of hover and focus.
 pub fn selection_mark(ui: &Ui, t: &Theme, rect: Rect, tab: bool) {
-    if !t.suite_style() && !t.steam_desktop() { return; }
+    if !t.suite_palette() { return; }
     let mark = if tab {
         Rect::from_center_size(rect.center_bottom() - vec2(0.0, 1.0), vec2(14.0, 2.0))
     } else {
@@ -1101,7 +1101,7 @@ pub fn nav_tab(ui: &mut Ui, t: &Theme, label: &str, selected: bool, height: f32)
 pub fn active_fill(t: &Theme) -> Color32 {
     if t.widget_style == WidgetStyle::Adwaita {
         if t.dark { mix(t.chrome, Color32::WHITE, 0.2) } else { Color32::WHITE }
-    } else if t.suite_style() {
+    } else if t.suite_palette() {
         mix(t.surface, t.accent, 0.12)
     } else {
         mix(t.chrome, t.accent, 0.15)

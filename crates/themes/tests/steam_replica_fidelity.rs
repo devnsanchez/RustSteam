@@ -87,6 +87,9 @@ fn all_steam_eras_reach_header_sidebar_and_library_gradients() {
                     ..
                 } => {
                     assert_eq!(
+                        style.bg.unwrap().resolve(&theme), theme.chrome, "{era} title bar"
+                    );
+                    assert_eq!(
                         style.border_bottom.as_ref().unwrap().color.resolve(&theme),
                         theme.border,
                         "{era} header border"
@@ -141,7 +144,7 @@ fn all_steam_eras_reach_header_sidebar_and_library_gradients() {
 fn steam_visual_hooks_follow_roles_even_with_a_custom_accent() {
     let manifest = ThemeManifest::parse(MANIFEST).unwrap();
     for (era, from, to, border) in [
-        ("modern_2023", "#191D2340", "#191D2360", "#303740"),
+        ("modern_2023", "#191D2340", "#11141960", "#303740"),
         ("classic_2018", "#21324540", "#171A2160", "#3B5774"),
         ("vgui_2010", "#2D302B40", "#1E201D60", "#464B42"),
     ] {

@@ -831,7 +831,7 @@ mod tests {
         assert!(manager.is_unmodified_bundle("steam-replica"));
         manager.activate(Some("steam-replica")).expect("activate installed replica");
         for (era, chrome) in [
-            ("modern_2023", Color32::from_rgb(0x17, 0x1D, 0x25)),
+            ("modern_2023", Color32::from_rgb(0x11, 0x14, 0x19)),
             ("classic_2018", Color32::from_rgb(0x17, 0x1A, 0x21)),
             ("vgui_2010", Color32::from_rgb(0x1E, 0x20, 0x1D)),
         ] {

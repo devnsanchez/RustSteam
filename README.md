@@ -2,15 +2,17 @@
 
 # RustSteam
 
-**Windows x64 · 1.0.4** · [Télécharger le MSI Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
+**Windows x64 · 1.0.5** · [Télécharger le MSI Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
 
-RustSteam Desktop adopte les surfaces anthracite et les commandes de la suite RustApps. Il conserve la navigation bleue sur deux rangées, la liste compacte des jeux, les rangées de jaquettes et la barre des téléchargements de Steam. Le « R » au centre de la roue distingue le client RustSteam. Pour retrouver le style précédent, activez **RustSteam · Graphite** dans **Paramètres → Apparence**. Le style des profils se règle séparément dans **Paramètres → Bibliothèque**.
+RustSteam Desktop adopte le fond graphite, les panneaux et les commandes bleu clair de la suite RustApps. Il conserve la navigation bleue sur deux rangées, la liste compacte des jeux, les rangées de jaquettes et la barre des téléchargements de Steam. Le « R » au centre de la roue distingue le client RustSteam. Pour retrouver le style précédent, activez **RustSteam · Graphite** dans **Paramètres → Apparence**. Le style des profils se règle séparément dans **Paramètres → Bibliothèque**.
 
 Ce client Steam natif pour Windows conserve les préférences et la file de téléchargements de chaque profil Steam. Le clic droit sur l’icône Windows donne accès aux cinq jeux récents du profil. Pour les jeux qui le nécessitent, RustSteam vérifie le compte sélectionné avant de passer par le client Steam officiel.
 
 Ouvrez **RustSteam** depuis Démarrer. Avec l’option **Réduire dans la zone de notification**, la croix masque la fenêtre. Une session Steam connectée peut alors recevoir les messages et alertes autorisés. Cliquez sur l’icône près de l’horloge pour rouvrir RustSteam ou faites un clic droit pour choisir **Quitter RustSteam**.
 
 Dans **Paramètres → Interface** ou **Compte** dans Big Picture, **Démarrer avec Windows** lance RustSteam à l’ouverture de votre session Windows. Ce choix est indépendant de la fermeture dans la zone de notification et du compte Steam. Il ne change pas lorsque vous passez d’un profil à l’autre. Les sessions de démonstration et les fenêtres de test séparées ne modifient pas le démarrage.
+
+Au démarrage puis toutes les six heures, y compris dans la zone de notification, RustPilot vérifie les publications GitHub de RustSteam. Il vous avertit si une nouvelle version stable est disponible. La mise à jour nécessite votre accord.
 
 Pour [mettre à jour cette édition Windows](docs/RustPilot.md), ouvrez le menu **RustSteam** ou **Paramètres → À propos**, puis choisissez **Mettre à jour**. RustSteam utilise l’assistant livré avec RustApps, puis la CLI RustPilot du compte. Une fois la mise à jour confirmée, l’assistant demande une fermeture normale, vérifie le MSI et relance le client. Les transferts et les jeux en cours empêchent la fermeture.
 

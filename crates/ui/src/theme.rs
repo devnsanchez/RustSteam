@@ -96,34 +96,12 @@ impl Theme {
     }
 
     /// Keep the historical preset key so existing choices and manifests resolve.
-    /// Graphite surfaces, silver controls and green for game status.
+    /// The compact layout uses the same palette as the desktop package.
     pub fn nevko() -> Self {
         Self {
             name: "NEVKO".into(),
-            dark: true,
-            bg: hex(0x141414),
-            chrome: hex(0x1D1D1D),
-            surface: hex(0x1D1D1D),
-            surface_hover: hex(0x373737),
-            raised: hex(0x2A2A2A),
-            border: hex(0x373737),
-            text: hex(0xF5F5F5),
-            text_dim: hex(0xB5B5B5),
-            text_faint: hex(0xA7A7A7),
-            accent: hex(0xC5C5C5),
-            accent_2: hex(0xC5C5C5),
-            on_accent: hex(0x1B1B1B),
-            play: hex(0x4CAF50),
-            online: hex(0x57B8F7),
-            in_game: hex(0x4CD18A),
-            away: hex(0xE8B04B),
-            danger: hex(0xE64A35),
-            discount: hex(0x4C6B22),
-            radius: 10,
             weight_preset: WeightPreset::Heavy,
-            widget_style: WidgetStyle::RustSteam,
-            native_metrics: None,
-            font_scale: 1.0,
+            ..Self::ruststeam()
         }
     }
 
@@ -164,7 +142,7 @@ impl Theme {
         Self {
             name: i18n::BRAND.into(),
             bg: hex(0x111419),
-            chrome: hex(0x191D23),
+            chrome: hex(0x111419),
             surface: hex(0x191D23),
             surface_hover: hex(0x303740),
             raised: hex(0x242A32),
@@ -172,12 +150,13 @@ impl Theme {
             text: hex(0xF2F5F8),
             text_dim: hex(0xAAB5C2),
             text_faint: hex(0xAAB5C2),
-            accent: hex(0x80C5FF),
+            accent: hex(0x92C8F6),
             accent_2: hex(0x92C8F6),
             on_accent: hex(0x101B25),
             play: hex(0x79DCB1),
-            online: hex(0x80C5FF),
+            online: hex(0x92C8F6),
             in_game: hex(0x79DCB1),
+            away: hex(0xFFD180),
             danger: hex(0xFF9D9F),
             radius: 10,
             weight_preset: WeightPreset::Balanced,
@@ -187,7 +166,7 @@ impl Theme {
 
     /// Keep the classic, olive and third-party palettes independent.
     pub fn steam_desktop(&self) -> bool {
-        self.dark && self.chrome == hex(0x191D23)
+        self.dark && self.chrome == hex(0x111419) && self.surface == hex(0x191D23)
             && matches!(self.name.as_str(), i18n::BRAND | "RustSteam Desktop")
     }
 
@@ -234,24 +213,24 @@ impl Theme {
         Self {
             name: "Daylight".into(),
             dark: false,
-            bg: hex(0xF5F5F5),
-            chrome: hex(0xFFFFFF),
+            bg: hex(0xF2F5F8),
+            chrome: hex(0xF2F5F8),
             surface: hex(0xFFFFFF),
-            surface_hover: hex(0xE2E2E2),
-            raised: hex(0xEBEBEB),
-            border: hex(0xDADADA),
-            text: hex(0x222222),
-            text_dim: hex(0x5F5F5F),
-            text_faint: hex(0x676767),
-            accent: hex(0x5D5D5D),
-            accent_2: hex(0x5D5D5D),
+            surface_hover: hex(0xD3DAE0),
+            raised: hex(0xE6EBF0),
+            border: hex(0xD3DAE0),
+            text: hex(0x18222C),
+            text_dim: hex(0x505F6F),
+            text_faint: hex(0x505F6F),
+            accent: hex(0x185A8D),
+            accent_2: hex(0x185A8D),
             on_accent: hex(0xFFFFFF),
-            play: hex(0x16A34A),
-            online: hex(0x0284C7),
-            in_game: hex(0x4D7C0F),
-            away: hex(0xB45309),
-            danger: hex(0xDC2626),
-            discount: hex(0x4D7C0F),
+            play: hex(0x116E50),
+            online: hex(0x185A8D),
+            in_game: hex(0x116E50),
+            away: hex(0x824800),
+            danger: hex(0xA11D34),
+            discount: hex(0x116E50),
             radius: 10,
             weight_preset: WeightPreset::Heavy,
             widget_style: WidgetStyle::RustSteam,
@@ -316,6 +295,16 @@ impl Theme {
                     ..preset
                 }
             }
+            Some(preset) if (name == i18n::BRAND && self.accent == hex(0x80C5FF) && self.accent_2 == hex(0x92C8F6))
+                || (self.accent == self.accent_2 && (
+                    (name == "NEVKO" && self.accent == hex(0xC5C5C5))
+                    || (name == "Daylight" && self.accent == hex(0x5D5D5D))
+                )) => Self {
+                radius: self.radius,
+                weight_preset: self.weight_preset,
+                font_scale: self.font_scale,
+                ..preset
+            },
             Some(preset) => Self {
                 accent: self.accent,
                 accent_2: self.accent_2,
@@ -333,8 +322,13 @@ impl Theme {
         self.widget_style == WidgetStyle::RustSteam && matches!(self.name.as_str(), "NEVKO" | "Daylight")
     }
 
+    /// The desktop package shares colors but keeps its own layout.
+    pub fn suite_palette(&self) -> bool {
+        self.suite_style() || self.steam_desktop()
+    }
+
     pub fn focus_ink(&self) -> Color32 {
-        if !self.suite_style() { self.accent } else if self.dark { hex(0xE5E5E5) } else { hex(0x454545) }
+        if !self.suite_palette() { self.accent } else if self.dark { hex(0xC8E5FF) } else { hex(0x114574) }
     }
 
     pub fn play_colors(&self) -> (Color32, Color32) {
@@ -404,7 +398,7 @@ impl Theme {
         let mut v = if self.dark { Visuals::dark() } else { Visuals::light() };
         v.override_text_color = Some(self.text);
         v.panel_fill = self.bg;
-        v.window_fill = self.raised;
+        v.window_fill = if self.suite_palette() { self.surface } else { self.raised };
         v.window_stroke = Stroke::new(1.0, self.border);
         v.window_corner_radius = self.corner();
         v.window_shadow = egui::Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(140) };
@@ -414,7 +408,7 @@ impl Theme {
         v.faint_bg_color = self.surface;
         v.code_bg_color = self.raised;
         v.hyperlink_color = self.link_color();
-        v.selection.bg_fill = self.accent.linear_multiply(0.35);
+        v.selection.bg_fill = if self.suite_palette() { crate::widgets::active_fill(self) } else { self.accent.linear_multiply(0.35) };
         v.selection.stroke = Stroke::new(1.0, self.accent_text());
         v.text_cursor.stroke = Stroke::new(2.0, self.accent);
         if self.dark && cfg!(target_os = "linux") {
@@ -439,7 +433,7 @@ impl Theme {
         w.hovered.bg_stroke = Stroke::new(1.0, self.border);
         w.hovered.fg_stroke = Stroke::new(1.5, self.text);
         w.hovered.expansion = 0.0;
-        w.active.bg_fill = if self.suite_style() { self.accent } else { self.accent.linear_multiply(0.5) };
+        w.active.bg_fill = if self.suite_palette() { self.accent } else { self.accent.linear_multiply(0.5) };
         w.active.weak_bg_fill = w.active.bg_fill;
         w.active.bg_stroke = Stroke::new(1.0, self.accent);
         w.active.fg_stroke = Stroke::new(2.0, self.on_accent);
@@ -1264,27 +1258,37 @@ mod tests {
     #[test]
     fn built_in_windows_keep_their_palette_and_readable_actions() {
         for theme in Theme::presets() {
-            if theme.name == i18n::BRAND {
-                assert!(theme.steam_desktop());
-                assert_eq!(theme.accent, hex(0x80C5FF));
-                assert_eq!(theme.play_colors(), (hex(0x79DCB1), hex(0x101B25)));
+            if theme.suite_palette() {
+                let expected = if theme.dark {
+                    [0x111419, 0x191D23, 0x242A32, 0x303740, 0xF2F5F8, 0xAAB5C2, 0x92C8F6, 0x101B25]
+                } else {
+                    [0xF2F5F8, 0xFFFFFF, 0xE6EBF0, 0xD3DAE0, 0x18222C, 0x505F6F, 0x185A8D, 0xFFFFFF]
+                };
+                assert_eq!(
+                    [theme.bg, theme.surface, theme.raised, theme.border, theme.text, theme.text_dim, theme.accent, theme.on_accent],
+                    expected.map(hex)
+                );
+                assert_eq!(theme.chrome, theme.bg);
                 for surface in [theme.bg, theme.chrome, theme.raised, theme.surface] {
-                    for ink in [theme.text, theme.text_dim, theme.text_faint] {
+                    for ink in [theme.text, theme.text_dim, theme.text_faint, theme.accent] {
                         assert!(contrast(ink, surface) >= 4.5, "{ink:?} / {surface:?}");
                     }
                 }
+                let ctx = egui::Context::default();
+                theme.apply(&ctx);
+                let style = ctx.global_style();
+                assert_eq!(style.visuals.window_fill, theme.surface);
+                assert_eq!(style.visuals.selection.bg_fill, crate::widgets::mix(theme.surface, theme.accent, 0.12));
             } else {
                 for color in [theme.bg, theme.chrome, theme.surface, theme.surface_hover, theme.raised, theme.border] {
                     assert_eq!([color.r(), color.g(), color.b()], [color.g(); 3], "{}", theme.name);
                 }
             }
             assert!(contrast(theme.accent, theme.on_accent) >= 4.5, "{}", theme.name);
-            if theme.suite_style() {
-                for color in [theme.accent, theme.focus_ink(), crate::widgets::active_fill(&theme)] {
-                    assert_eq!([color.r(), color.g(), color.b()], [color.g(); 3]);
-                }
-            }
         }
+        let desktop = Theme::ruststeam();
+        assert!(desktop.steam_desktop());
+        assert_eq!(desktop.play_colors(), (hex(0x79DCB1), hex(0x101B25)));
     }
 
     #[test]
@@ -1371,6 +1375,16 @@ mod tests {
         assert_eq!(saved.clone().refreshed(), Theme::ruststeam());
         saved.radius = 7;
         assert_eq!(saved.refreshed().radius, 7);
+        for (mut previous, accent, second) in [
+            (Theme::ruststeam(), 0x80C5FF, 0x92C8F6),
+            (Theme::nevko(), 0xC5C5C5, 0xC5C5C5),
+            (Theme::daylight(), 0x5D5D5D, 0x5D5D5D),
+        ] {
+            let current = previous.clone();
+            previous.accent = hex(accent);
+            previous.accent_2 = hex(second);
+            assert_eq!(previous.refreshed(), current);
+        }
         let theme = Theme::ruststeam();
         assert!(contrast(theme.play_colors().0, theme.play_colors().1) >= 4.5);
     }
