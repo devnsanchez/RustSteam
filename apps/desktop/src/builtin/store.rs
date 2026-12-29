@@ -56,6 +56,19 @@ enum View {
     Cart,
 }
 
+// Installed games often overlap the catalog. Compare both ordered ID streams
+// before deduplication so equal-sized account changes are detected too.
+fn refresh_owned(owned: &mut HashSet<AppId>, previous: &mut Vec<AppId>, ids: impl Iterator<Item = AppId> + Clone) -> bool {
+    if previous.iter().copied().eq(ids.clone()) {
+        return false;
+    }
+    previous.clear();
+    previous.extend(ids);
+    owned.clear();
+    owned.extend(previous.iter().copied());
+    true
+}
+
 pub struct Store {
     /// A game's reviews (read, or write your own).
     reviews: Option<super::reviews::ReviewWindow>,
@@ -128,6 +141,7 @@ pub struct Store {
     shot_centered: Option<usize>,
     /// Games on your account (library + installed), for "In library" marks.
     owned: HashSet<AppId>,
+    owned_source_ids: Vec<AppId>,
     /// The trailer playing in the media area: (source URL, player).
     trailer: Option<(String, video::Player)>,
     /// Frame counters for freeing trailer/microtrailer players when leaving Store.
@@ -247,6 +261,7 @@ impl Store {
             shot: 0,
             shot_centered: None,
             owned: Default::default(),
+            owned_source_ids: Vec::new(),
             trailer: None,
             frames: 0,
             drawn_frame: 0,
@@ -815,12 +830,9 @@ impl Extension for Store {
         }
         let t = ctx.theme.clone();
         self.personal(ctx);
-        // Refresh the owned set only when the library changes size.
-        let count = ctx.state.apps.as_ref().map(|a| a.len()).unwrap_or(0) + ctx.local.games.len();
-        if count != self.owned.len() {
-            self.owned = ctx.state.apps.as_ref().map(|a| a.keys().copied().collect()).unwrap_or_default();
-            self.owned.extend(ctx.local.games.iter().map(|g| g.app_id));
-        }
+        let catalog = ctx.state.apps.iter().flat_map(|apps| apps.keys().copied());
+        let installed = ctx.local.games.iter().map(|g| g.app_id);
+        refresh_owned(&mut self.owned, &mut self.owned_source_ids, catalog.chain(installed));
         if !self.sync_locale(ctx) {
             // Don't load prices in the wrong currency while sign-in finishes.
             let (r, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
@@ -2318,6 +2330,24 @@ pub(super) fn query_card(q: store::query::QueryItem) -> Item {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn owned_cache_tracks_overlaps_account_changes_and_empty_libraries() {
+        use super::{HashSet, refresh_owned};
+        let mut owned = HashSet::new();
+        let mut previous = Vec::new();
+        let installed = [2, 4];
+        assert!(refresh_owned(&mut owned, &mut previous, [1, 2].into_iter().chain(installed)));
+        assert_eq!(owned, HashSet::from([1, 2, 4]));
+        assert!(!refresh_owned(&mut owned, &mut previous, [1, 2].into_iter().chain(installed)));
+        assert!(refresh_owned(&mut owned, &mut previous, [2, 3].into_iter().chain(installed)));
+        assert_eq!(owned, HashSet::from([2, 3, 4]));
+        assert!(refresh_owned(&mut owned, &mut previous, [2, 3].into_iter().chain([2, 5])));
+        assert_eq!(owned, HashSet::from([2, 3, 5]));
+        assert!(refresh_owned(&mut owned, &mut previous, std::iter::empty()));
+        assert!(owned.is_empty());
+        assert!(!refresh_owned(&mut owned, &mut previous, std::iter::empty()));
+    }
+
     use super::{
         SUBNAV_ITEM_SPACING, SUBNAV_MAX_SEARCH_W, SUBNAV_MIN_SEARCH_W, SUBNAV_RIGHT_GAP,
         SUBNAV_SEARCH_LEADING_SPACE, SubnavMiddleLayout, View, plan_subnav_middle, view_arg,

@@ -61,6 +61,18 @@ pub struct Downloads {
     pending_order: Option<Vec<model::AppId>>,
 }
 
+// Copy only when a button actually moves an item. Drawing a row never needs
+// its own copy of the queue.
+fn reordered(queue: &[model::AppId], from: usize, to: usize) -> Vec<model::AppId> {
+    let mut order = queue.to_vec();
+    if from < to {
+        order[from..=to].rotate_left(1);
+    } else {
+        order[to..=from].rotate_right(1);
+    }
+    order
+}
+
 /// Seconds of speed history the graph shows.
 const HISTORY: usize = 120;
 
@@ -465,19 +477,14 @@ impl Downloads {
                     if w::icon_button(ui, t, ui::icons::X, t!("Remove from queue"), false, 0).clicked() {
                         ctx.send(client::Command::CancelDownload { app_id: id });
                     }
-                    let mut order = queue.clone();
                     if ui.add_enabled_ui(i + 1 < n, |ui| w::icon_button(ui, t, icons::CARET_DOWN, t!("Move down"), false, 0)).inner.clicked() {
-                        order.swap(i, i + 1);
-                        moved = Some(order.clone());
+                        moved = Some(reordered(&queue, i, i + 1));
                     }
                     if ui.add_enabled_ui(i > 0, |ui| w::icon_button(ui, t, icons::CARET_UP, t!("Move up"), false, 0)).inner.clicked() {
-                        order.swap(i, i - 1);
-                        moved = Some(order.clone());
+                        moved = Some(reordered(&queue, i, i - 1));
                     }
                     if i > 1 && w::icon_button(ui, t, icons::LIGHTNING, t!("Download next"), false, 0).clicked() {
-                        order.remove(i);
-                        order.insert(0, id);
-                        moved = Some(order);
+                        moved = Some(reordered(&queue, i, 0));
                     }
                 });
             });
@@ -787,6 +794,14 @@ fn notes(ui: &mut Ui, t: &Theme, d: &model::DownloadStatus) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_buttons_move_only_the_selected_game() {
+        let queue = [42, 17, 81, 60];
+        assert_eq!(reordered(&queue, 1, 2), [42, 81, 17, 60]);
+        assert_eq!(reordered(&queue, 1, 0), [17, 42, 81, 60]);
+        assert_eq!(reordered(&queue, 3, 0), [60, 42, 17, 81]);
+    }
 
     #[test]
     fn pause_and_resume_clicks_target_the_displayed_download() {

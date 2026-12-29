@@ -1465,12 +1465,15 @@ fn friend_row(app: &mut SteamApp, ui: &mut Ui, t: &Theme, p: &Persona, actions: 
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
+fn next_toast_expiry(toasts: &mut Vec<crate::app::Toast>, now: f64) -> Option<std::time::Duration> {
+    toasts.retain(|t| t.until > now);
+    let next = toasts.iter().map(|t| t.until).reduce(f64::min)?;
+    Some(std::time::Duration::from_secs_f64(next - now))
+}
+
 pub fn toasts(app: &mut SteamApp, ctx: &egui::Context, keyboard_inset: f32) {
     let now = ctx.input(|i| i.time);
-    app.toasts.retain(|t| t.until > now);
-    if app.toasts.is_empty() {
-        return;
-    }
+    let Some(delay) = next_toast_expiry(&mut app.toasts, now) else { return };
     let t = &app.prefs.theme;
     egui::Area::new(egui::Id::unique("toasts"))
         .anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -48.0_f32.max(keyboard_inset + 12.0)))
@@ -1497,7 +1500,8 @@ pub fn toasts(app: &mut SteamApp, ctx: &egui::Context, keyboard_inset: f32) {
                 ui.add_space(8.0);
             }
         });
-    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    // Static cards only change on new notifications or expiration.
+    ctx.request_repaint_after(delay);
 }
 
 /// Dialogs opened from a friend's menu.
@@ -1633,6 +1637,17 @@ pub fn friend_dialogs(app: &mut SteamApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toasts_wake_only_for_the_next_expiry() {
+        let toast = |until| crate::app::Toast { title: String::new(), body: String::new(), until };
+        let mut toasts = vec![toast(8.0), toast(1.0), toast(5.5), toast(5.5)];
+        assert_eq!(next_toast_expiry(&mut toasts, 1.0), Some(std::time::Duration::from_millis(4500)));
+        assert_eq!(toasts.len(), 3);
+        assert_eq!(next_toast_expiry(&mut toasts, 5.5), Some(std::time::Duration::from_millis(2500)));
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(next_toast_expiry(&mut toasts, 8.0), None);
+    }
 
     fn test_state(me: u64) -> client::State {
         let mut s = client::State::default();

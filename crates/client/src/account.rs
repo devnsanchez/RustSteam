@@ -101,7 +101,7 @@ pub async fn family(conn: &Connection, me: SteamId, language: &str) -> Result<Fa
         .into_iter()
         .map(|a| SharedApp { app_id: a.appid(), name: a.name().to_string(), owners: a.owner_steamids.clone(), excluded: a.exclude_reason() != 0 })
         .collect();
-    shared.sort_by_key(|a| a.name.to_lowercase());
+    shared.sort_by_cached_key(|a| a.name.to_lowercase());
     let (shared_dlc, shared_dlc_complete) = if shared_available {
         shared_dlc(conn, dlc, me).await
     } else {

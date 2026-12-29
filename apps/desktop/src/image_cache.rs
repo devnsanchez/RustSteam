@@ -64,6 +64,87 @@ enum Entry {
     Failed { err: String, at: std::time::Instant, disk_cached: bool },
 }
 
+/// Keep the two budgets in sync under the same lock as the entries. A batch of
+/// completed thumbnails should scan the cache only when it needs eviction.
+#[derive(Default)]
+struct Entries {
+    by_uri: HashMap<String, Entry>,
+    ready_bytes: usize,
+    failed: usize,
+}
+
+impl Entries {
+    fn subtract(&mut self, entry: Entry) {
+        match entry {
+            Entry::Pending => {}
+            Entry::Ready(bytes, ..) => self.ready_bytes -= bytes.len(),
+            Entry::Failed { .. } => self.failed -= 1,
+        }
+    }
+
+    fn remove(&mut self, uri: &str) {
+        if let Some(old) = self.by_uri.remove(uri) {
+            self.subtract(old);
+        }
+    }
+
+    fn insert(&mut self, uri: &str, entry: Entry) {
+        if matches!(entry, Entry::Failed { .. }) && self.failed >= MAX_FAILED_ENTRIES {
+            self.trim_failed();
+        }
+        let completed = !matches!(entry, Entry::Pending);
+        match &entry {
+            Entry::Pending => {}
+            Entry::Ready(bytes, ..) => self.ready_bytes += bytes.len(),
+            Entry::Failed { .. } => self.failed += 1,
+        }
+        // Usually replacing Pending, or refreshing a stale disk hit. Reuse its key.
+        if let Some(slot) = self.by_uri.get_mut(uri) {
+            let old = std::mem::replace(slot, entry);
+            self.subtract(old);
+        } else {
+            self.by_uri.insert(uri.to_owned(), entry);
+        }
+        if completed && self.ready_bytes > MAX_READY_BYTES {
+            self.trim_ready(uri);
+        }
+    }
+
+    fn trim_failed(&mut self) {
+        let now = std::time::Instant::now();
+        let before = self.by_uri.len();
+        self.by_uri.retain(|_, entry| {
+            !matches!(entry, Entry::Failed { at, disk_cached, .. }
+                if now.duration_since(*at) >= if *disk_cached { FRESH_FOR } else { FAILED_TTL })
+        });
+        self.failed -= before - self.by_uri.len();
+        if self.failed >= MAX_FAILED_ENTRIES {
+            let mut oldest: Vec<_> = self.by_uri.iter().filter_map(|(k, v)| match v {
+                Entry::Failed { at, .. } => Some((*at, k.clone())),
+                _ => None,
+            }).collect();
+            oldest.sort_unstable_by_key(|(at, _)| *at);
+            for (_, k) in oldest.into_iter().take(self.failed - MAX_FAILED_ENTRIES / 2) {
+                self.remove(&k);
+            }
+        }
+    }
+
+    fn trim_ready(&mut self, newest: &str) {
+        let mut oldest: Vec<_> = self.by_uri.iter().filter_map(|(k, v)| match v {
+            Entry::Ready(_, _, at) if k != newest => Some((*at, k.clone())),
+            _ => None,
+        }).collect();
+        oldest.sort_unstable_by_key(|(at, _)| *at);
+        for (_, k) in oldest {
+            if self.ready_bytes <= MAX_READY_BYTES / 2 {
+                break;
+            }
+            self.remove(&k);
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct Meta {
     mime: Option<String>,
@@ -77,7 +158,7 @@ pub struct ImageCache {
     http: reqwest::Client,
     trusted_http: reqwest::Client,
     slots: Arc<tokio::sync::Semaphore>,
-    entries: Arc<Mutex<HashMap<String, Entry>>>,
+    entries: Arc<Mutex<Entries>>,
 }
 
 /// Where pictures are kept: `<cache dir>/images`.
@@ -161,7 +242,7 @@ impl BytesLoader for ImageCache {
         }
         let trusted_cdn = {
             let mut map = self.entries.lock().unwrap();
-            if let Some(e) = map.get(uri) {
+            if let Some(e) = map.by_uri.get(uri) {
                 match e {
                     Entry::Pending => return Ok(BytesPoll::Pending { size: None }),
                     Entry::Ready(bytes, mime, _) => return Ok(BytesPoll::Ready { size: None, bytes: bytes.clone(), mime: mime.clone() }),
@@ -182,11 +263,11 @@ impl BytesLoader for ImageCache {
                 Ok(u) => u,
                 Err(err) => {
                     tracing::warn!("image_cache: blocked image URL {uri}: {err}");
-                    map.insert(uri.to_string(), Entry::Failed { err: err.clone(), at: std::time::Instant::now(), disk_cached: false });
+                    map.insert(uri, Entry::Failed { err: err.clone(), at: std::time::Instant::now(), disk_cached: false });
                     return Err(LoadError::Loading(err));
                 }
             };
-            map.insert(uri.to_string(), Entry::Pending);
+            map.insert(uri, Entry::Pending);
             is_trusted_https_steam_cdn_url(&parsed)
         };
         let (uri, ctx) = (uri.to_string(), ctx.clone());
@@ -196,54 +277,7 @@ impl BytesLoader for ImageCache {
         let (slots, entries, rt_handle) = (self.slots.clone(), self.entries.clone(), self.rt.clone());
         self.rt.spawn(async move {
             let done = |e: Entry| {
-                let mut map = entries.lock().unwrap();
-                if matches!(e, Entry::Failed { .. }) {
-                    let failed_count = map.values().filter(|v| matches!(v, Entry::Failed { .. })).count();
-                    if failed_count >= MAX_FAILED_ENTRIES {
-                        let now = std::time::Instant::now();
-                        map.retain(|_, v| {
-                            !matches!(v, Entry::Failed { at, disk_cached, .. }
-                                if now.duration_since(*at) >= if *disk_cached { FRESH_FOR } else { FAILED_TTL })
-                        });
-                        let remaining_failed = map.values().filter(|v| matches!(v, Entry::Failed { .. })).count();
-                        if remaining_failed >= MAX_FAILED_ENTRIES {
-                            let mut oldest: Vec<(std::time::Instant, String)> = map
-                                .iter()
-                                .filter_map(|(k, v)| match v {
-                                    Entry::Failed { at, .. } => Some((*at, k.clone())),
-                                    _ => None,
-                                })
-                                .collect();
-                            oldest.sort_unstable_by_key(|(at, _)| *at);
-                            let drop_n = remaining_failed - (MAX_FAILED_ENTRIES / 2);
-                            for (_, k) in oldest.into_iter().take(drop_n) {
-                                map.remove(&k);
-                            }
-                        }
-                    }
-                }
-                map.insert(uri.clone(), e);
-                let mut ready_bytes: usize = map
-                    .values()
-                    .map(|v| if let Entry::Ready(b, _, _) = v { b.len() } else { 0 })
-                    .sum();
-                if ready_bytes > MAX_READY_BYTES {
-                    let mut oldest: Vec<(std::time::Instant, usize, String)> = map
-                        .iter()
-                        .filter_map(|(k, v)| match v {
-                            Entry::Ready(b, _, at) if k != &uri => Some((*at, b.len(), k.clone())),
-                            _ => None,
-                        })
-                        .collect();
-                    oldest.sort_unstable_by_key(|(at, _, _)| *at);
-                    for (_, len, k) in oldest {
-                        if ready_bytes <= MAX_READY_BYTES / 2 {
-                            break;
-                        }
-                        map.remove(&k);
-                        ready_bytes = ready_bytes.saturating_sub(len);
-                    }
-                }
+                entries.lock().unwrap().insert(&uri, e);
                 ctx.request_repaint();
             };
             // 1. Check disk cache off the async worker threads so bursts of cached
@@ -385,11 +419,11 @@ impl BytesLoader for ImageCache {
     }
 
     fn forget_all(&self) {
-        self.entries.lock().unwrap().clear();
+        *self.entries.lock().unwrap() = Entries::default();
     }
 
     fn byte_size(&self) -> usize {
-        self.entries.lock().unwrap().values().map(|e| if let Entry::Ready(b, _, _) = e { b.len() } else { 0 }).sum()
+        self.entries.lock().unwrap().ready_bytes
     }
 }
 
@@ -794,6 +828,69 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn image_budgets_follow_refresh_forget_and_retry() {
+        let mut cache = Entries::default();
+        let now = std::time::Instant::now();
+        let fail = || Entry::Failed { err: String::new(), at: now, disk_cached: false };
+        cache.insert("a", Entry::Pending);
+        cache.insert("a", Entry::Ready(Bytes::from(b"cached"), None, now));
+        cache.insert("b", fail());
+        assert_eq!((cache.ready_bytes, cache.failed), (6, 1));
+        cache.insert("a", Entry::Ready(Bytes::from(b"fresh"), None, now));
+        cache.insert("b", fail());
+        assert_eq!((cache.ready_bytes, cache.failed), (5, 1));
+        cache.insert("b", Entry::Pending);
+        cache.insert("a", fail());
+        assert_eq!((cache.ready_bytes, cache.failed), (0, 1));
+        cache.remove("a");
+        cache.remove("a");
+        cache.insert("b", Entry::Ready(Bytes::from(b"ok"), None, now));
+        cache.remove("b");
+        assert_eq!((cache.ready_bytes, cache.failed), (0, 0));
+    }
+
+    #[test]
+    fn image_budget_evicts_old_bytes_and_preserves_newest_and_pending() {
+        let mut cache = Entries::default();
+        let now = std::time::Instant::now();
+        let bytes = Bytes::from(vec![0u8; 128 * 1024]);
+        let ready = || Entry::Ready(bytes.clone(), None, now);
+        cache.insert("pending", Entry::Pending);
+        for i in 0..MAX_READY_BYTES / bytes.len() {
+            cache.insert(&i.to_string(), ready());
+        }
+        assert_eq!(cache.ready_bytes, MAX_READY_BYTES);
+        cache.insert("newest", ready());
+        assert_eq!(cache.ready_bytes, MAX_READY_BYTES / 2);
+        assert_eq!(cache.by_uri.len(), cache.ready_bytes / bytes.len() + 1);
+        assert!(matches!(cache.by_uri.get("pending"), Some(Entry::Pending)));
+        assert!(matches!(cache.by_uri.get("newest"), Some(Entry::Ready(..))));
+    }
+
+    #[test]
+    fn failed_image_budget_expires_transient_errors_before_eviction() {
+        let mut cache = Entries::default();
+        let now = std::time::Instant::now();
+        let fail = |at, disk_cached| Entry::Failed { err: String::new(), at, disk_cached };
+        cache.insert("expired", fail(now - FAILED_TTL, false));
+        cache.insert("missing", fail(now - FAILED_TTL, true));
+        cache.insert("ready", Entry::Ready(Bytes::from(b"ok"), None, now));
+        for i in 2..MAX_FAILED_ENTRIES {
+            cache.insert(&i.to_string(), fail(now, false));
+        }
+        cache.insert("one", fail(now, false));
+        assert!(!cache.by_uri.contains_key("expired"));
+        assert!(cache.by_uri.contains_key("missing"));
+        assert_eq!(cache.failed, MAX_FAILED_ENTRIES);
+        cache.insert("two", fail(now, false));
+        assert!(!cache.by_uri.contains_key("missing"));
+        assert!(cache.by_uri.contains_key("two"));
+        assert_eq!(cache.failed, MAX_FAILED_ENTRIES / 2 + 1);
+        assert_eq!(cache.by_uri.len(), cache.failed + 1);
+        assert_eq!(cache.ready_bytes, 2);
+    }
 
     #[test]
     fn rejects_ssrf_private_loopback_and_link_local_urls() {

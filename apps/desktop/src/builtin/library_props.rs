@@ -86,6 +86,14 @@ static CUSTOM_ART_CACHE: std::sync::LazyLock<
     Mutex<std::collections::HashMap<(AppId, u8), (Option<String>, std::time::Instant)>>,
 > = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
+/// Seed the manual benchmark with synthetic misses without probing the user's files.
+#[cfg(test)]
+pub(super) fn prime_test_capsules(ids: impl Iterator<Item = AppId>) {
+    let now = std::time::Instant::now();
+    let mut map = CUSTOM_ART_CACHE.lock().unwrap();
+    map.extend(ids.map(|id| ((id, 0), (None, now))));
+}
+
 fn invalidate_custom_art(app: AppId, kind: &str) {
     if let Some(k) = custom_art_kind_id(kind) {
         if let Ok(mut map) = CUSTOM_ART_CACHE.lock() {

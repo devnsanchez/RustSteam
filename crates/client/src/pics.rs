@@ -82,12 +82,16 @@ pub async fn resolve(conn: &Connection, licenses: &[License], steam_id: model::S
     cache.parse_version = PARSE_VERSION;
     cache.app_version = env!("CARGO_PKG_VERSION").to_string();
     let acquisitions = app_acquisition_times(licenses, &cache.packages);
-    let mut apps = cache.apps.clone();
-    annotate_acquired(&mut apps, &acquisitions);
-    if current != 0 {
+    // Only the asynchronous disk writer needs a separate, unannotated copy.
+    let mut apps = if current != 0 {
+        let apps = cache.apps.clone();
         tokio::task::spawn_blocking(move || crate::offline::write(&path, &cache));
-    }
-    apps.sort_by_key(|a| a.name.to_lowercase());
+        apps
+    } else {
+        cache.apps
+    };
+    annotate_acquired(&mut apps, &acquisitions);
+    apps.sort_by_cached_key(|a| a.name.to_lowercase());
     tracing::info!("library: {} apps in {:.1} s ({how})", apps.len(), started.elapsed().as_secs_f32());
     Ok(apps)
 }

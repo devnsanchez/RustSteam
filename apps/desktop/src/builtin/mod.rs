@@ -54,6 +54,7 @@ pub fn registry(
 }
 
 /// One row of the library: owned and/or installed.
+#[derive(Clone, Copy)]
 pub struct Entry<'a> {
     pub app_id: model::AppId,
     pub name: &'a str,

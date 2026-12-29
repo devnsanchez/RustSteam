@@ -658,7 +658,7 @@ pub async fn sync(conn: &Connection, t: &Target, mode: Mode, keep_local: &[Strin
     }
     report.cloud_files = remote.len() as u32;
     report.files = remote.iter().map(|(name, r)| model::CloudFile { raw: r.raw.clone(), name: name.clone(), size: r.size, time: r.time }).collect();
-    report.files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    report.files.sort_by_cached_key(|f| f.name.to_lowercase());
     if let Ok(q) = conn.call::<_, CCloudClientGetAppQuotaUsageResponse>("Cloud.ClientGetAppQuotaUsage#1", &CCloudClientGetAppQuotaUsageRequest { appid: Some(t.app_id) }).await {
         if q.max_num_bytes() > 0 {
             report.quota_bytes = q.max_num_bytes();

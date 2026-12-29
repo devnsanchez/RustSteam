@@ -133,7 +133,7 @@ struct Work {
     key: Arc<crypto::DepotKey>,
     chunk: Chunk,
     /// Where an identical chunk sits in the currently installed file.
-    reuse_from: Option<(PathBuf, u64)>,
+    reuse_from: Option<(Arc<PathBuf>, u64)>,
 }
 
 struct PlannedFile {
@@ -340,7 +340,7 @@ pub fn resolve_inside(dir: &Path, rel: &str) -> Result<PathBuf> {
     Ok(cur)
 }
 
-pub async fn install(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, progress: Arc<Progress>) -> Result<Report> {
+pub async fn install(cdn: Arc<Cdn>, dir: &Path, mut jobs: Vec<DepotJob>, progress: Arc<Progress>) -> Result<Report> {
     progress.set_phase(Phase::Checking);
     progress.checkpoint().await?;
     let dir_buf = dir.to_path_buf();
@@ -380,11 +380,11 @@ pub async fn install(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, progress: A
         let mut part_buf = Vec::new();
         // Reuse one 256 KiB buffer across all file checks instead of mmap/munmap per file.
         let mut hash_buf = vec![0u8; 256 * 1024];
-        for (job_index, job) in jobs.iter().enumerate() {
+        for (job_index, job) in jobs.iter_mut().enumerate() {
             let key = Arc::new(crypto::DepotKey::new(&job.key)?);
             let mut old_files: HashMap<String, &FileEntry> = HashMap::new();
             // Index of every verified chunk in the installed version, for reuse.
-            let mut old_chunks: HashMap<&[u8], (PathBuf, u64)> = HashMap::new();
+            let mut old_chunks: HashMap<&[u8], (Arc<PathBuf>, u64)> = HashMap::new();
             for f in job.old.iter().flat_map(|m| &m.files).filter(|f| !f.directory && f.link.is_none()) {
                 progress_plan.checkpoint_blocking()?;
                 let Ok(old_path) = resolve_inside(dir, &f.name) else { continue };
@@ -395,6 +395,8 @@ pub async fn install(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, progress: A
                     continue;
                 }
                 old_files.insert(key_of(&f.name), f);
+                // Large files can supply thousands of chunks from the same path.
+                let old_path = Arc::new(old_path);
                 for c in &f.chunks {
                     progress_plan.checkpoint_blocking()?;
                     if c.sha.len() == 20 {
@@ -402,8 +404,11 @@ pub async fn install(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, progress: A
                     }
                 }
             }
-            for f in &job.manifest.files {
+            for f in &mut job.manifest.files {
                 progress_plan.checkpoint_blocking()?;
+                // Finishing needs file metadata only. Move the chunks into the
+                // plan and release skipped entries and partial-file hits now.
+                let chunks = std::mem::take(&mut f.chunks);
                 let path = resolve_inside(dir, &f.name)?;
                 if f.directory {
                     fs::create_dir_all(&path)?;
@@ -437,10 +442,10 @@ pub async fn install(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, progress: A
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                     Err(e) => return Err(Error::Io(e)),
                 };
-                for c in &f.chunks {
+                for c in chunks {
                     progress_plan.checkpoint_blocking()?;
                     if let Some(file) = &mut partial
-                        && part_matches(file, c, f.size, &mut part_buf, &progress_plan)?
+                        && part_matches(file, &c, f.size, &mut part_buf, &progress_plan)?
                     {
                         progress_plan.disk_done.fetch_add(u64::from(c.size), Ordering::Relaxed);
                         report.reused_bytes += u64::from(c.size);
@@ -454,9 +459,17 @@ pub async fn install(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, progress: A
                     if reuse_from.is_none() {
                         progress_plan.download_total.fetch_add(c.compressed as u64, Ordering::Relaxed);
                     }
-                    work.push(Work { file: idx, depot: job.depot, key: key.clone(), chunk: c.clone(), reuse_from });
+                    work.push(Work { file: idx, depot: job.depot, key: key.clone(), chunk: c, reuse_from });
                 }
                 files.push(PlannedFile { path, rel: f.name.clone(), size: f.size, pending: work.len() - first });
+            }
+            // Only paths and offsets survive in the plan. Drop the index before
+            // releasing the old chunk lists whose hashes it borrowed.
+            drop(old_chunks);
+            if let Some(old) = &mut job.old {
+                for f in &mut old.files {
+                    f.chunks = Vec::new();
+                }
             }
         }
         progress_plan.files_total.store(files.len(), Ordering::Relaxed);
@@ -497,7 +510,7 @@ pub async fn install(cdn: Arc<Cdn>, dir: &Path, jobs: Vec<DepotJob>, progress: A
     let open_handles: Arc<Mutex<HashMap<usize, Arc<File>>>> = Arc::new(Mutex::new(HashMap::new()));
     let reused = Arc::new(AtomicU64::new(0));
     let started = Instant::now();
-    let dir_buf = dir.to_path_buf();
+    let dir_buf = Arc::new(dir.to_path_buf());
     let concurrency = progress.concurrency.load(Ordering::Relaxed).clamp(1, 64) as usize;
     let writes = Arc::new(Semaphore::new(concurrency));
     let chunk_stream = futures_util::stream::iter(work.into_iter().map(|w| {
@@ -884,6 +897,38 @@ mod pause_tests {
             executable: false,
             link: None,
         }
+    }
+
+    #[tokio::test]
+    async fn reuses_reordered_and_repeated_chunks_before_removing_the_old_file() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("ruststeam-reuse-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("old.bin"), b"ABCDEF").unwrap();
+        fs::write(dir.join("same.bin"), b"XY").unwrap();
+        let job = DepotJob {
+            depot: 1,
+            key: vec![0; 32],
+            manifest: Manifest {
+                files: vec![entry("new.bin", b"CDABEFCD"), entry("same.bin", b"XY")],
+                ..Default::default()
+            },
+            old: Some(Manifest {
+                files: vec![entry("old.bin", b"ABCDEF"), entry("same.bin", b"XY")],
+                ..Default::default()
+            }),
+        };
+        let progress = Arc::new(Progress::default());
+        progress.concurrency.store(4, Ordering::Relaxed);
+        let report = install(Arc::new(Cdn::new(vec![])), &dir, vec![job], progress.clone()).await.unwrap();
+        assert_eq!((report.files, report.skipped, report.removed), (2, 1, 1));
+        assert_eq!((report.reused_bytes, report.downloaded_bytes), (8, 0));
+        assert_eq!(progress.download_total.load(Ordering::Relaxed), 0);
+        assert_eq!(progress.disk_done.load(Ordering::Relaxed), 10);
+        assert_eq!(fs::read(dir.join("new.bin")).unwrap(), b"CDABEFCD");
+        assert_eq!(fs::read(dir.join("same.bin")).unwrap(), b"XY");
+        assert!(!dir.join("old.bin").exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]
