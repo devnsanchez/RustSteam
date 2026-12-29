@@ -18,7 +18,9 @@ try {
     $rustFlags += "--remap-path-prefix=$($PWD.Path)=/build/ruststeam"
     $env:CARGO_ENCODED_RUSTFLAGS = $rustFlags -join [char]31
     $flags = @('--locked', '--release', '--target-dir', 'target', '-p', 'ruststeam', '--bin', 'ruststeam', '-j', '3')
-    & cargo +stable-x86_64-pc-windows-msvc test @flags -- updater::tests:: app::pilot::tests:: startup::tests:: tray:: links::tests::ruststeam_logo_svg_loads app::tests::desktop_style_ login::tests::account_action themed_library_tests::steam_ --test-threads=1
+    & cargo +stable-x86_64-pc-windows-msvc test --locked --release --target-dir target -p client --lib --features image/gif -j 3 -- transfers::tests::game_pause_ --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw 'RustSteam download ownership test failed.' }
+    & cargo +stable-x86_64-pc-windows-msvc test @flags -- updater::tests:: app::pilot::tests:: startup::tests:: tray:: links::tests::ruststeam_logo_svg_loads app::tests::desktop_style_ login::tests::account_action themed_library_tests::steam_ download_regressions:: queue_buttons_move_only_the_selected_game --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'RustSteam update tests failed.' }
     & cargo +stable-x86_64-pc-windows-msvc build @flags
     if ($LASTEXITCODE -ne 0) { throw 'RustSteam build failed.' }

@@ -334,6 +334,9 @@ pub enum Command {
     Install(download::InstallRequest),
     PauseDownload { app_id: AppId },
     ResumeDownload { app_id: AppId },
+    /// Temporary game policy. Never override a user pause, even if a game
+    /// closes before the desktop receives the first progress notification.
+    GameDownloadPause { steam_id: SteamId, app_id: AppId, pause: bool },
     CancelDownload { app_id: AppId },
     /// Put the queued downloads in this order (games left out keep their
     /// place after the ones listed). The running download isn't touched.
@@ -537,6 +540,7 @@ impl std::fmt::Debug for Command {
             Command::Install(req) => f.debug_tuple("Install").field(req).finish(),
             Command::PauseDownload { app_id } => f.debug_struct("PauseDownload").field("app_id", app_id).finish(),
             Command::ResumeDownload { app_id } => f.debug_struct("ResumeDownload").field("app_id", app_id).finish(),
+            Command::GameDownloadPause { app_id, pause, .. } => f.debug_struct("GameDownloadPause").field("app_id", app_id).field("pause", pause).finish(),
             Command::CancelDownload { app_id } => f.debug_struct("CancelDownload").field("app_id", app_id).finish(),
             Command::ReorderDownloads(ids) => f.debug_tuple("ReorderDownloads").field(ids).finish(),
             Command::SetAutoDownloads(on) => f.debug_tuple("SetAutoDownloads").field(on).finish(),

@@ -24,7 +24,8 @@ try {
     )
     Invoke-TestsRustSteam -Paquet ruststeam -Parametres @('--bin', 'ruststeam') -Filtres @(
         'accounts::', 'profile_activity::', 'profile_titles::', 'account_switch_', 'login::',
-        'links::tests::', 'pause_and_resume_clicks', 'recent::', 'tray::', 'startup::tests::', 'taskbar::', 'official_',
+        'links::tests::', 'pause_and_resume_clicks', 'download_regressions::', 'queue_buttons_move_only_the_selected_game',
+        'recent::', 'tray::', 'startup::tests::', 'taskbar::', 'official_',
         'updater::tests::', 'app::pilot::tests::', 'app::tests::desktop_style_',
         'themed_library_tests::', '--test-threads=1'
     )
