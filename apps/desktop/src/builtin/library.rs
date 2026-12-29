@@ -3923,7 +3923,7 @@ impl Library {
 
     /// Is a newer build of the installed version out? (Cached: it reads the
     /// game's manifest from disk.)
-    fn needs_update(&mut self, ctx: &Ctx, g: &InstalledGame) -> bool {
+    pub(super) fn needs_update(&mut self, ctx: &Ctx, g: &InstalledGame) -> bool {
         if g.state == model::InstallState::UpdateRequired {
             return true;
         }

@@ -81,13 +81,13 @@ pub use bus::{VirtualXboxPad, is_available};
 #[cfg(windows)]
 mod bus {
     use super::*;
+    use crate::win_handles::{CloseHandle, Handle, INVALID_HANDLE_VALUE};
     use std::{
         cell::UnsafeCell,
         ffi::c_void,
         io,
         ptr::{null, null_mut},
     };
-    type Handle = isize;
     #[repr(C)]
     struct Guid(u32, u16, u16, [u8; 8]);
     const BUS: Guid = Guid(
@@ -154,7 +154,6 @@ mod bus {
             initial: i32,
             name: *const u16,
         ) -> Handle;
-        fn CloseHandle(handle: Handle) -> i32;
         fn DeviceIoControl(
             handle: Handle,
             code: u32,
@@ -189,15 +188,15 @@ mod bus {
 
     fn event() -> io::Result<Owned> {
         let h = unsafe { CreateEventW(null(), 1, 0, null()) };
-        if h == 0 {
+        if h.is_null() {
             Err(io::Error::last_os_error())
         } else {
             Ok(Owned(h))
         }
     }
     fn open() -> io::Result<Owned> {
-        let list = unsafe { SetupDiGetClassDevsW(&BUS, null(), 0, 0x12) };
-        if list == -1 {
+        let list = unsafe { SetupDiGetClassDevsW(&BUS, null(), null_mut(), 0x12) };
+        if list == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
         let list = List(list);
@@ -245,8 +244,8 @@ mod bus {
                 continue;
             }
             let path = detail[1..].as_ptr().cast::<u16>();
-            let h = unsafe { CreateFileW(path, 0xc0000000, 3, null(), 3, 0x40000000, 0) };
-            if h != -1 {
+            let h = unsafe { CreateFileW(path, 0xc0000000, 3, null(), 3, 0x40000000, null_mut()) };
+            if h != INVALID_HANDLE_VALUE {
                 return Ok(Owned(h));
             }
             last = Some(io::Error::last_os_error());

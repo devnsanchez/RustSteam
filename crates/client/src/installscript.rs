@@ -527,6 +527,7 @@ fn mark_done(key: &str) {
 /// (the UAC prompt), and waited for.
 #[cfg(windows)]
 mod elevated {
+    use crate::win_handles::{CloseHandle, GetExitCodeProcess, Handle, INVALID_HANDLE_VALUE};
     use std::ffi::c_void;
     use std::path::Path;
 
@@ -534,19 +535,19 @@ mod elevated {
     struct ShellExecuteInfo {
         size: u32,
         mask: u32,
-        hwnd: isize,
+        hwnd: Handle,
         verb: *const u16,
         file: *const u16,
         params: *const u16,
         dir: *const u16,
         show: i32,
-        inst_app: isize,
+        inst_app: Handle,
         id_list: *mut c_void,
         class: *const u16,
-        hkey_class: isize,
+        hkey_class: Handle,
         hot_key: u32,
-        icon_or_monitor: isize,
-        process: isize,
+        icon_or_monitor: Handle,
+        process: Handle,
     }
 
     #[link(name = "shell32")]
@@ -555,9 +556,7 @@ mod elevated {
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
-        fn GetExitCodeProcess(handle: isize, code: *mut u32) -> i32;
-        fn CloseHandle(handle: isize) -> i32;
+        fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
         fn GetLastError() -> u32;
     }
 
@@ -573,39 +572,149 @@ mod elevated {
         let mut info = ShellExecuteInfo {
             size: std::mem::size_of::<ShellExecuteInfo>() as u32,
             mask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-            hwnd: 0,
+            hwnd: std::ptr::null_mut(),
             verb: verb.as_ptr(),
             file: file.as_ptr(),
             params: params.as_ptr(),
             dir: d.as_ptr(),
             show: SW_HIDE,
-            inst_app: 0,
+            inst_app: std::ptr::null_mut(),
             id_list: std::ptr::null_mut(),
             class: std::ptr::null(),
-            hkey_class: 0,
+            hkey_class: std::ptr::null_mut(),
             hot_key: 0,
-            icon_or_monitor: 0,
-            process: 0,
+            icon_or_monitor: std::ptr::null_mut(),
+            process: std::ptr::null_mut(),
         };
         // SAFETY: the strings outlive the call; `info` is a valid SHELLEXECUTEINFOW.
-        if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        let process = if unsafe { ShellExecuteExW(&mut info) } == 0 {
             // 1223: the player said no to the admin prompt.
-            return Err(format!("couldn't start {} with admin rights (error {})", exe.display(), unsafe { GetLastError() }));
+            Err(unsafe { GetLastError() })
+        } else {
+            Ok(info.process)
+        };
+        // SAFETY: finish only passes back the process obtained with SEE_MASK_NOCLOSEPROCESS.
+        // Capture each error immediately, before any other Windows call can overwrite it.
+        finish(
+            exe,
+            process,
+            |h| match unsafe { WaitForSingleObject(h, u32::MAX) } {
+                u32::MAX => Err(unsafe { GetLastError() }), // WAIT_FAILED
+                status => Ok(status),
+            },
+            |h| {
+                let mut code = 0;
+                if unsafe { GetExitCodeProcess(h, &mut code) } == 0 {
+                    Err(unsafe { GetLastError() })
+                } else {
+                    Ok(code)
+                }
+            },
+            |h| {
+                if unsafe { CloseHandle(h) } == 0 {
+                    Err(unsafe { GetLastError() })
+                } else {
+                    Ok(())
+                }
+            },
+        )
+    }
+
+    fn finish(
+        exe: &Path,
+        process: Result<Handle, u32>,
+        wait: impl FnOnce(Handle) -> Result<u32, u32>,
+        exit_code: impl FnOnce(Handle) -> Result<u32, u32>,
+        close: impl FnOnce(Handle) -> Result<(), u32>,
+    ) -> Result<(), String> {
+        const WAIT_OBJECT_0: u32 = 0;
+        let exe = exe.display();
+        let process = process.map_err(|e| format!("couldn't start {exe} with admin rights (error {e})"))?;
+        // ShellExecuteExW can succeed without returning a process. In that case
+        // there is no evidence that the prerequisite completed successfully.
+        if process.is_null() || process == INVALID_HANDLE_VALUE {
+            return Err(format!("missing process handle for {exe}"));
         }
-        let mut exit_code: u32 = 0;
-        let mut got_code = false;
-        if info.process != 0 {
-            // SAFETY: a process handle we own (SEE_MASK_NOCLOSEPROCESS).
-            unsafe {
-                WaitForSingleObject(info.process, u32::MAX);
-                got_code = GetExitCodeProcess(info.process, &mut exit_code) != 0;
-                CloseHandle(info.process);
+        let result = match wait(process) {
+            Err(e) => Err(format!("couldn't wait for {exe} (error {e})")),
+            Ok(WAIT_OBJECT_0) => match exit_code(process) {
+                Err(e) => Err(format!("couldn't read the exit code of {exe} (error {e})")),
+                Ok(code) if super::installer_exit_ok(Some(code as i32)) => Ok(()),
+                Ok(code) => Err(format!("{exe} exited with code {code}")),
+            },
+            Ok(status) => Err(format!("unexpected wait status {status} for {exe}")),
+        };
+        // Always close once, preserving the original failure if both calls failed.
+        let closed = close(process).map_err(|e| format!("couldn't close the process handle for {exe} (error {e})"));
+        result.and(closed)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::cell::Cell;
+
+        const FAKE: Handle = std::ptr::without_provenance_mut(1);
+
+        #[test]
+        fn cancellation_and_missing_handles_never_touch_a_process() {
+            for (process, reason) in [(Err(1223), "1223"), (Ok(std::ptr::null_mut()), "missing"), (Ok(INVALID_HANDLE_VALUE), "missing")] {
+                let err = finish(
+                    Path::new("setup.exe"),
+                    process,
+                    |_| panic!("unexpected wait"),
+                    |_| panic!("unexpected query"),
+                    |_| panic!("unexpected close"),
+                )
+                .unwrap_err();
+                assert!(err.contains(reason), "{err}");
             }
         }
-        if got_code && !super::installer_exit_ok(Some(exit_code as i32)) {
-            return Err(format!("{} exited with code {exit_code}", exe.display()));
+
+        fn simulate(wait: Result<u32, u32>, code: Result<u32, u32>, close: Result<(), u32>) -> Result<(), String> {
+            let step = Cell::new(0);
+            let result = finish(
+                Path::new("setup.exe"),
+                Ok(FAKE),
+                |h| {
+                    assert_eq!(h, FAKE);
+                    assert_eq!(step.replace(1), 0);
+                    wait
+                },
+                |h| {
+                    assert_eq!(h, FAKE);
+                    assert_eq!(step.replace(2), 1);
+                    code
+                },
+                |h| {
+                    assert_eq!(h, FAKE);
+                    assert_eq!(step.replace(3), if wait == Ok(0) { 2 } else { 1 });
+                    close
+                },
+            );
+            assert_eq!(step.get(), 3);
+            result
         }
-        Ok(())
+
+        #[test]
+        fn failed_wait_query_or_close_never_confirms_installation() {
+            assert!(simulate(Err(5), Ok(0), Ok(())).unwrap_err().contains("error 5"));
+            assert!(simulate(Ok(258), Ok(0), Ok(())).unwrap_err().contains("status 258"));
+            assert!(simulate(Ok(0), Err(87), Ok(())).unwrap_err().contains("error 87"));
+            assert!(simulate(Ok(0), Ok(0), Err(6)).unwrap_err().contains("error 6"));
+            assert!(simulate(Err(5), Ok(0), Err(6)).unwrap_err().contains("error 5"));
+        }
+
+        #[test]
+        fn only_confirmed_installer_success_codes_are_accepted() {
+            for code in [0, 3010] {
+                assert_eq!(simulate(Ok(0), Ok(code), Ok(())), Ok(()));
+            }
+            for code in [1, 259, 1603, 1641, u32::MAX] {
+                let err = simulate(Ok(0), Ok(code), Ok(())).unwrap_err();
+                assert!(err.contains(&format!("code {code}")), "{err}");
+            }
+        }
     }
 }
 

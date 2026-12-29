@@ -1,12 +1,12 @@
 //! Downloads: update queue, recently updated games, and download settings.
-//! The transfer engine itself (depot downloader) plugs in here next; until
-//! then the queue shows what Steam has marked as needing an update.
+//! Keep the active profile's transfers separate from local manifest updates.
 
 use egui::{Align, Layout, Rect, Sense, Ui, vec2};
 use extensions::{Ctx, Extension, Manifest, PageSpec};
 use i18n::t;
 use model::{InstallState, art};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use ui::{Theme, icons, widgets as w};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -50,8 +50,7 @@ pub struct Downloads {
     settings: DownloadSettings,
     /// Last limits sent to the engine.
     sent: Option<(u64, u32)>,
-    /// Downloads we paused because a game started.
-    auto_paused: Vec<model::AppId>,
+    pause: GamePause,
     /// Network and disk speed (bytes/s), one sample a second, for the graph.
     history: std::collections::VecDeque<(u64, u64)>,
     last_sample: Option<std::time::Instant>,
@@ -59,6 +58,100 @@ pub struct Downloads {
     dragging: Option<model::AppId>,
     /// Order just sent to the engine, shown until the engine reports it.
     pending_order: Option<Vec<model::AppId>>,
+}
+
+/// One game stopping must not release another game's pause. The client also
+/// emits LoggedIn after a reconnect, without having changed the active account.
+#[derive(Default)]
+struct GamePause {
+    owner: Option<model::SteamId>,
+    games: HashSet<model::AppId>,
+    /// False until the engine confirms a pause. A later manual resume from
+    /// any view revokes our ownership, even if the user then pauses again.
+    transfers: HashMap<model::AppId, bool>,
+}
+
+impl GamePause {
+    fn update(&mut self, event: &client::Event, ctx: &mut Ctx, while_playing: bool) {
+        use client::{Command, Event};
+        match event {
+            Event::LoggedOut { .. } => *self = Self::default(),
+            Event::LoggedIn { steam_id, .. } => {
+                if self.owner != Some(*steam_id) {
+                    *self = Self { owner: Some(*steam_id), ..Default::default() };
+                }
+                self.resume_if_ready(ctx);
+            }
+            Event::GameStarted { app_id } => {
+                let Some(steam_id) = self.owner else { return };
+                if steam_id != ctx.state.steam_id || !self.games.insert(*app_id) || while_playing {
+                    return;
+                }
+                let mut paused = false;
+                for (&id, d) in &ctx.state.downloads {
+                    if !d.paused && matches!(d.phase, model::DownloadPhase::Downloading | model::DownloadPhase::Checking)
+                        && !self.transfers.contains_key(&id)
+                    {
+                        self.transfers.insert(id, false);
+                        ctx.send(Command::GameDownloadPause { steam_id, app_id: id, pause: true });
+                        paused = true;
+                    }
+                }
+                if paused {
+                    ctx.toast(t!("Downloads paused while you play"));
+                }
+            }
+            Event::GameStopped { app_id } if self.games.remove(app_id) => self.resume_if_ready(ctx),
+            Event::Download(d) => {
+                if let Some(confirmed) = self.transfers.get_mut(&d.app_id) {
+                    if d.paused {
+                        *confirmed = true;
+                        self.resume_if_ready(ctx);
+                    } else if *confirmed {
+                        self.transfers.remove(&d.app_id);
+                    }
+                }
+            }
+            Event::DownloadFinished { app_id, .. } => {
+                self.transfers.remove(app_id);
+            }
+            _ => {}
+        }
+    }
+
+    fn resume_if_ready(&mut self, ctx: &Ctx) {
+        let Some(steam_id) = self.owner else { return };
+        if self.games.is_empty() && ctx.state.link == client::Link::Online && ctx.state.steam_id == steam_id {
+            // A game can close before the engine reports a pause. Keep that
+            // request pending until a progress event, cancellation or logout.
+            self.transfers.retain(|&app_id, confirmed| {
+                if !*confirmed { return true; }
+                ctx.send(client::Command::GameDownloadPause { steam_id, app_id, pause: false });
+                false
+            });
+        }
+    }
+}
+
+/// Keep borrowed manifests throughout. No second account scan, cloned paths
+/// or nested searches through every update for every installed game.
+fn pending_updates<'a>(ctx: &mut Ctx<'a>) -> Vec<&'a model::InstalledGame> {
+    let queued: HashSet<_> = ctx.state.download_queue.iter().copied().collect();
+    let mut games: Vec<_> = ctx.local.games.iter().filter(|g| {
+        super::library::in_account_library(ctx, g.app_id)
+            && !queued.contains(&g.app_id)
+            && ctx.state.downloads.get(&g.app_id).is_none_or(|d| {
+                matches!(d.phase, model::DownloadPhase::Done | model::DownloadPhase::Failed)
+            })
+    }).collect();
+    let flagged = |g: &&model::InstalledGame| matches!(g.state, InstallState::UpdateRequired | InstallState::Downloading);
+    if ctx.with_ext::<super::library::Library, _>("library", |library, cx| {
+        games.retain(|g| flagged(g) || library.needs_update(cx, g));
+    }).is_none() {
+        games.retain(flagged);
+    }
+    games.sort_by(|a, b| model::cmp_ignore_case(&a.name, &b.name));
+    games
 }
 
 // Copy only when a button actually moves an item. Drawing a row never needs
@@ -75,6 +168,29 @@ fn reordered(queue: &[model::AppId], from: usize, to: usize) -> Vec<model::AppId
 
 /// Seconds of speed history the graph shows.
 const HISTORY: usize = 120;
+
+fn remaining_minutes(d: &model::DownloadStatus) -> Option<u64> {
+    let remaining = d.download_total.saturating_sub(d.downloaded);
+    (remaining > 0 && d.speed > 0).then(|| remaining.div_ceil(d.speed).div_ceil(60))
+}
+
+/// Reuse the shared edge of neighboring samples. A single mesh avoids seams
+/// and replaces up to 119 separately allocated, anti-aliased polygons.
+fn graph_fill(line: &[egui::Pos2], bottom: f32, color: egui::Color32) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
+    mesh.reserve_vertices(line.len() * 2);
+    mesh.reserve_triangles(line.len().saturating_sub(1) * 2);
+    for (i, &point) in line.iter().enumerate() {
+        mesh.colored_vertex(point, color);
+        mesh.colored_vertex(egui::pos2(point.x, bottom), color);
+        if i > 0 {
+            let j = (i * 2) as u32;
+            mesh.add_triangle(j - 2, j, j - 1);
+            mesh.add_triangle(j - 1, j, j + 1);
+        }
+    }
+    mesh
+}
 
 /// Downloads that are still running (not finished or failed).
 fn running(state: &client::State) -> impl Iterator<Item = &model::DownloadStatus> {
@@ -106,7 +222,7 @@ fn transfer_button(ui: &mut Ui, t: &Theme, d: &model::DownloadStatus, compact: b
 
 impl Downloads {
     pub fn new(flags: super::settings::SharedFlags) -> Self {
-        Self { flags, regions: None, probing: false, region_sent: false, settings: Default::default(), sent: None, auto_paused: Vec::new(), history: Default::default(), last_sample: None, dragging: None, pending_order: None }
+        Self { flags, regions: None, probing: false, region_sent: false, settings: Default::default(), sent: None, pause: Default::default(), history: Default::default(), last_sample: None, dragging: None, pending_order: None }
     }
 
     /// Record the current speeds once a second while anything runs; the
@@ -146,10 +262,9 @@ impl Extension for Downloads {
     }
 
     fn on_event(&mut self, event: &client::Event, ctx: &mut Ctx) {
+        self.pause.update(event, ctx, self.settings.while_playing);
         match event {
             client::Event::LoggedIn { .. } | client::Event::LoggedOut { .. } => {
-                // A game closing later must never resume another account's download.
-                self.auto_paused.clear();
                 self.dragging = None;
                 self.pending_order = None;
                 self.history.clear();
@@ -164,24 +279,7 @@ impl Extension for Downloads {
                 self.regions = Some(list.clone());
                 self.probing = false;
             }
-            client::Event::GameStarted { .. } if !self.settings.while_playing => {
-                for (id, d) in &ctx.state.downloads {
-                    if matches!(d.phase, model::DownloadPhase::Downloading | model::DownloadPhase::Checking) && !d.paused && !self.auto_paused.contains(id) {
-                        ctx.send(client::Command::PauseDownload { app_id: *id });
-                        self.auto_paused.push(*id);
-                    }
-                }
-                if !self.auto_paused.is_empty() {
-                    ctx.toast(t!("Downloads paused while you play"));
-                }
-            }
-            client::Event::GameStopped { .. } => {
-                for id in self.auto_paused.drain(..) {
-                    ctx.send(client::Command::ResumeDownload { app_id: id });
-                }
-            }
             client::Event::Download(_) => self.sample(ctx),
-            client::Event::DownloadFinished { app_id, .. } => self.auto_paused.retain(|id| id != app_id),
             _ => {}
         }
         self.sync_limits(ctx);
@@ -207,15 +305,7 @@ impl Extension for Downloads {
                 ui.add_space(20.0);
                 self.active(ui, &t, ctx);
 
-                // Newer builds the manifest's own state doesn't show.
-                let updates = ctx.with_ext::<super::library::Library, _>("library", |lib, cx| lib.games_needing_update(cx)).unwrap_or_default();
-                // Games already downloading or queued are listed above, not here.
-                let busy = |id: model::AppId| running(ctx.state).any(|d| d.app_id == id) || ctx.state.download_queue.contains(&id);
-                let mut queue: Vec<_> = ctx.local.games.iter()
-                    .filter(|g| super::library::in_account_library(ctx, g.app_id) && !busy(g.app_id))
-                    .filter(|g| matches!(g.state, InstallState::UpdateRequired | InstallState::Downloading) || updates.iter().any(|u| u.0 == g.app_id))
-                    .collect();
-                queue.sort_by(|a, b| model::cmp_ignore_case(&a.name, &b.name));
+                let queue = pending_updates(ctx);
                 w::section(ui, &t, &t!("Up next ({n})", n = queue.len()), None);
                 if ctx.state.apps.is_none() {
                     w::loading(ui, &t, t!("Loading your library…"));
@@ -242,7 +332,9 @@ impl Extension for Downloads {
                 for g in &queue {
                     // This is the manifest flag, not a transfer RustSteam can pause.
                     let status = if g.state == InstallState::Downloading { format!("Steam · {}", t!("Downloading")) } else { t!("Update required").to_string() };
-                    row(ui, &t, ctx, g.app_id, &g.name, &status, &ui::bytes(g.size_on_disk), true);
+                    ui.push_id(("update", g.app_id), |ui| {
+                        row(ui, &t, ctx, g.app_id, &g.name, &status, &ui::bytes(g.size_on_disk), true);
+                    });
                 }
                 ui.add_space(20.0);
 
@@ -258,7 +350,9 @@ impl Extension for Downloads {
                     if let Some(b) = g.last_update_bytes {
                         detail = format!("{detail}  ·  {}", t!("{size} downloaded", size = ui::bytes(b)));
                     }
-                    row(ui, &t, ctx, g.app_id, &g.name, &detail, &t!("{size} on disk", size = ui::bytes(g.size_on_disk)), false);
+                    ui.push_id(("recent", g.app_id), |ui| {
+                        row(ui, &t, ctx, g.app_id, &g.name, &detail, &t!("{size} on disk", size = ui::bytes(g.size_on_disk)), false);
+                    });
                 }
                 ui.add_space(40.0);
             });
@@ -337,13 +431,13 @@ impl Downloads {
     }
 
     /// The running download, the queue, and what finished this session.
-    fn active(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
-        let mut running: Vec<model::DownloadStatus> = running(ctx.state).cloned().collect();
+    fn active(&mut self, ui: &mut Ui, t: &Theme, ctx: &Ctx) {
+        let mut running: Vec<_> = running(ctx.state).collect();
         running.sort_by_key(|d| d.app_id);
         if !running.is_empty() || !ctx.state.download_queue.is_empty() {
             w::section(ui, t, t!("Downloading"), None);
         }
-        for d in &running {
+        for &d in &running {
             let name = ctx.state.app_name(d.app_id).unwrap_or_default().to_string();
             w::card(t).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -373,17 +467,19 @@ impl Downloads {
                         } else if d.verifying() || d.paused {
                             format!("{} / {}   ·   {}%", ui::bytes(done), ui::bytes(total), (d.fraction() * 100.0) as u32)
                         } else {
-                            let left = d.download_total.saturating_sub(d.downloaded);
-                            let eta = if d.speed > 0 { ui::playtime(left / d.speed / 60 + 1) } else { "—".into() };
-                            format!(
-                                "{} / {}   ·   {}   ·   {}   ·   {}",
+                            let mut rates = format!(
+                                "{} / {}   ·   {}   ·   {}",
                                 ui::bytes(done),
                                 ui::bytes(total),
                                 t!("network {rate}", rate = self.rate(d.speed)),
                                 // Disk in MB/s like Steam; network in the unit picked in settings.
-                                t!("disk {rate}", rate = format!("{}/s", ui::bytes(d.disk_speed))),
-                                t!("{time} left", time = eta)
-                            )
+                                t!("disk {rate}", rate = format!("{}/s", ui::bytes(d.disk_speed)))
+                            );
+                            if let Some(minutes) = remaining_minutes(d) {
+                                rates.push_str("   ·   ");
+                                rates.push_str(&t!("{time} left", time = ui::playtime(minutes)));
+                            }
+                            rates
                         };
                         ui.add(egui::Label::new(w::text(line, 12.5, t.text_dim)).wrap());
                         // The network total covers only the remaining compressed
@@ -403,7 +499,7 @@ impl Downloads {
                             && response.clicked()
                         {
                             // A manual choice overrides the pause while playing.
-                            self.auto_paused.retain(|id| *id != d.app_id);
+                            self.pause.transfers.remove(&d.app_id);
                             ctx.send(command);
                         }
                     });
@@ -412,8 +508,8 @@ impl Downloads {
             ui.add_space(8.0);
         }
         self.queued(ui, t, ctx, &running);
-        let finished: Vec<model::DownloadStatus> = ctx.state.downloads.values().filter(|d| matches!(d.phase, model::DownloadPhase::Done | model::DownloadPhase::Failed)).cloned().collect();
-        if !finished.is_empty() {
+        let mut finished = ctx.state.downloads.values().filter(|d| matches!(d.phase, model::DownloadPhase::Done | model::DownloadPhase::Failed)).peekable();
+        if finished.peek().is_some() {
             ui.add_space(12.0);
             w::section(ui, t, t!("Finished this session"), None);
             for d in finished {
@@ -430,7 +526,7 @@ impl Downloads {
                         ui.label(w::text(ui::bytes(size), 12.5, t.text_faint));
                     }
                 });
-                notes(ui, t, &d);
+                notes(ui, t, d);
             }
         }
         ui.add_space(20.0);
@@ -438,7 +534,7 @@ impl Downloads {
 
     /// Queued games, in download order; the one downloading is never listed
     /// twice. Drag a row by its handle, or use the arrows, to reorder.
-    fn queued(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, running: &[model::DownloadStatus]) {
+    fn queued(&mut self, ui: &mut Ui, t: &Theme, ctx: &Ctx, running: &[&model::DownloadStatus]) {
         let engine: Vec<model::AppId> = ctx.state.download_queue.iter().copied().filter(|id| !running.iter().any(|d| d.app_id == *id)).collect();
         // Until the engine reports the order we sent, show that one.
         let queue = match &self.pending_order {
@@ -461,7 +557,8 @@ impl Downloads {
         for (i, &id) in queue.iter().enumerate() {
             let name = ctx.state.app_name(id).unwrap_or_default().to_string();
             let dragged = self.dragging == Some(id);
-            let row = ui.horizontal(|ui| {
+            let row = ui.push_id(("queued", id), |ui| ui.horizontal(|ui| {
+                let compact = ui.available_width() < 510.0;
                 let handle = ui
                     .add(egui::Label::new(w::text(icons::DOTS, 18.0, if dragged { t.accent } else { t.text_faint })).sense(Sense::drag()))
                     .on_hover_cursor(egui::CursorIcon::Grab)
@@ -469,10 +566,19 @@ impl Downloads {
                 if handle.drag_started() {
                     self.dragging = Some(id);
                 }
-                let (r, _) = ui.allocate_exact_size(vec2(92.0, 43.0), Sense::hover());
-                w::image_or_skeleton(ui, t, r, &art::header(id), t.corner_small());
-                ui.label(w::text_medium(name, 14.0, t.text));
-                ui.label(w::text(t!("Queued · #{n}", n = i + 1), 12.5, t.text_faint));
+                if !compact {
+                    let (r, _) = ui.allocate_exact_size(vec2(92.0, 43.0), Sense::hover());
+                    w::image_or_skeleton(ui, t, r, &art::header(id), t.corner_small());
+                }
+                // Reserve all four actions even when the first row has fewer.
+                let control = t.native_metrics.map_or(34.0, |m| m.min_height.max(34.0));
+                let title_width = (ui.available_width() - 4.0 * (control + ui.spacing().item_spacing.x)).max(32.0);
+                ui.vertical(|ui| {
+                    ui.set_width(title_width);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(egui::Label::new(w::text_semibold(&name, 14.0, t.text)).truncate()).on_hover_text(&name);
+                    ui.add(egui::Label::new(w::text(t!("Queued · #{n}", n = i + 1), 12.5, t.text_dim)).truncate());
+                });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if w::icon_button(ui, t, ui::icons::X, t!("Remove from queue"), false, 0).clicked() {
                         ctx.send(client::Command::CancelDownload { app_id: id });
@@ -487,7 +593,7 @@ impl Downloads {
                         moved = Some(reordered(&queue, i, 0));
                     }
                 });
-            });
+            }));
             let rect = row.response.rect;
             if dragged {
                 ui.painter().rect_filled(rect.expand(3.0), t.corner_small(), t.accent.gamma_multiply(0.12));
@@ -534,15 +640,22 @@ impl Downloads {
         let disk: u64 = active.iter().filter(|d| !d.paused).map(|d| d.disk_speed).sum();
         w::card(t).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                w::stat(ui, t, t!("Current speed"), &self.rate(speed));
-                ui.add_space(28.0);
-                w::stat(ui, t, t!("Disk"), &format!("{}/s", ui::bytes(disk)));
-                ui.add_space(28.0);
-                w::stat(ui, t, t!("Installed"), &t!("{n} games · {size}", n = ctx.local.games.len(), size = ui::bytes(total)));
-                ui.add_space(28.0);
-                w::stat(ui, t, t!("Libraries"), &ctx.local.libraries.len().to_string());
-            });
+            let metrics = [
+                (t!("Current speed"), self.rate(speed), t.accent),
+                (t!("Disk"), format!("{}/s", ui::bytes(disk)), t.text_dim),
+                (t!("Installed"), t!("{n} games · {size}", n = ctx.local.games.len(), size = ui::bytes(total)), t.text),
+                (t!("Libraries"), ctx.local.libraries.len().to_string(), t.text),
+            ];
+            let count = if ui.available_width() >= 760.0 { 4 } else { 2 };
+            for row in metrics.chunks(count) {
+                ui.columns(count, |columns| {
+                    for (column, (label, value, color)) in columns.iter_mut().zip(row) {
+                        column.spacing_mut().item_spacing.y = 3.0;
+                        column.label(w::text_medium(*label, 12.5, t.text_dim));
+                        column.add(egui::Label::new(w::text_semibold(value, 16.0, *color)).wrap());
+                    }
+                });
+            }
             ui.add_space(8.0);
             // Network speed over the last two minutes (disk speed as a fainter line).
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 70.0), Sense::hover());
@@ -568,15 +681,9 @@ impl Downloads {
                     self.history.iter().enumerate().map(|(i, s)| egui::pos2(x_of(i), y_of(pick(s)))).collect()
                 };
                 let net = line(|s| s.0);
-                // Filled area under the network line, one quad per sample.
-                let fill = t.accent.gamma_multiply(0.18);
-                for pair in net.windows(2) {
-                    let (a, b) = (pair[0], pair[1]);
-                    let quad = vec![a, b, egui::pos2(b.x, rect.bottom()), egui::pos2(a.x, rect.bottom())];
-                    p.add(egui::Shape::convex_polygon(quad, fill, egui::Stroke::NONE));
-                }
-                p.add(egui::Shape::line(line(|s| s.1), egui::Stroke::new(1.0, t.text_faint)));
-                p.add(egui::Shape::line(net, egui::Stroke::new(1.5, t.accent)));
+                p.add(graph_fill(&net, rect.bottom(), t.accent.gamma_multiply(0.18)));
+                p.add(egui::Shape::line(line(|s| s.1), egui::Stroke::new(1.5, t.text_dim)));
+                p.add(egui::Shape::line(net, egui::Stroke::new(2.0, t.accent)));
             } else {
                 // Checking files (no transfer yet) shows what it is doing.
                 let text = message.unwrap_or_else(|| active.first().map(|d| i18n::tr_dyn(d.activity()).to_string()).unwrap_or_default());
@@ -730,6 +837,14 @@ fn region_command(region: &str) -> client::Command {
 
 fn row(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, app_id: u32, name: &str, status: &str, size: &str, pending: bool) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 74.0), Sense::click());
+    // Keep the row and its stable ID, but avoid loading offscreen artwork.
+    // Preserve all controls while navigating with the keyboard or a menu.
+    if !ui.is_rect_visible(rect) && !resp.context_menu_opened()
+        && ui.memory(|m| m.focused().is_none()) && !ui.input(|i| i.key_pressed(egui::Key::Tab))
+    {
+        ui.add_space(8.0);
+        return;
+    }
     let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
     ui.painter().rect_filled(rect, t.corner(), w::mix(t.surface, t.surface_hover, hover));
     // Click opens the game; right-click has Steam's usual actions.
@@ -756,23 +871,38 @@ fn row(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, app_id: u32, name: &str, status: &
             ui.close();
         }
     });
-    let img = Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(116.0, 54.0));
-    w::image_or_skeleton(ui, t, img, &art::header(app_id), t.corner_small());
-    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(egui::pos2(img.right() + 16.0, rect.top()), rect.max - vec2(14.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
-    c.vertical(|ui| {
-        ui.add_space(14.0);
-        ui.label(w::text_semibold(name, 15.0, t.text));
-        ui.label(w::text(format!("{status}  ·  {size}"), 12.5, if pending { t.away } else { t.text_dim }));
-    });
-    c.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if pending {
-            if w::button(ui, t, Some(icons::DOWNLOAD), t!("Update"), w::Kind::Primary, w::Size::Sm).clicked() && !ctx.request(&format!("update:{app_id}")) {
-                // No library to ask (turned off): its page does it.
-                ctx.navigate("library", Some(format!("update:{app_id}")));
-            }
-        } else if w::button(ui, t, Some(icons::NOTE), t!("What's new"), w::Kind::Ghost, w::Size::Sm).clicked() {
+    let mut content = rect.shrink2(vec2(14.0, 0.0));
+    if rect.width() >= 540.0 {
+        let img = Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(116.0, 54.0));
+        w::image_or_skeleton(ui, t, img, &art::header(app_id), t.corner_small());
+        content.min.x = img.right() + 16.0;
+    }
+    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(Layout::right_to_left(Align::Center)));
+    let (icon, label, kind) = if pending {
+        (icons::DOWNLOAD, t!("Update"), w::Kind::Primary)
+    } else {
+        (icons::NOTE, t!("What's new"), w::Kind::Ghost)
+    };
+    let button = if content.width() < 350.0 {
+        w::icon_button(&mut c, t, icon, label, false, 0)
+    } else {
+        w::button(&mut c, t, Some(icon), label, kind, w::Size::Sm)
+    };
+    if button.clicked() {
+        if !pending {
             ctx.navigate("library", Some(format!("news:{app_id}")));
+        } else if !ctx.request(&format!("update:{app_id}")) {
+            ctx.navigate("library", Some(format!("update:{app_id}")));
         }
+    }
+    let width = (button.rect.left() - content.left() - 12.0).max(1.0);
+    c.vertical(|ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.add(egui::Label::new(w::text_semibold(name, 15.0, t.text)).truncate()).on_hover_text(name);
+        let detail = format!("{status}  ·  {size}");
+        ui.add(egui::Label::new(w::text(&detail, 12.5, if pending { t.away } else { t.text_dim })).truncate())
+            .on_hover_text(detail);
     });
     ui.add_space(8.0);
 }
@@ -789,6 +919,169 @@ fn notes(ui: &mut Ui, t: &Theme, d: &model::DownloadStatus) {
         t!("{n} parts of this game were skipped (your license doesn't include them)", n = d.notes.len())
     };
     ui.add(egui::Label::new(w::text(format!("{}  {text}", ui::icons::INFO), 12.0, t.text_faint)).wrap()).on_hover_text(d.notes.join("\n"));
+}
+
+#[cfg(test)]
+mod download_regressions {
+    use super::*;
+
+    #[test]
+    fn account_switch_and_game_pauses_respect_manual_controls_and_reconnects() {
+        use client::{Command, Event};
+        let (tx, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        let client = client::Client::from_sender(tx);
+        let local = local::LocalState::default();
+        let theme = Theme::default();
+        let mut registry = extensions::Registry::default();
+        let mut actions = Vec::new();
+        let mut pause = GamePause::default();
+        let mut state = client::State::default();
+        let mut emit = |event: Event, online| {
+            state.apply(&event);
+            state.link = if online { client::Link::Online } else { client::Link::Offline };
+            let mut ctx = Ctx::new(&state, &local, &theme, 1.0, &client, &mut registry, &mut actions);
+            pause.update(&event, &mut ctx, false);
+        };
+        let login = |steam_id| Event::LoggedIn { steam_id, account: "test".into() };
+        let progress = |paused| Event::Download(model::DownloadStatus {
+            app_id: 37, phase: model::DownloadPhase::Downloading, paused, ..Default::default()
+        });
+        let start = |app_id| Event::GameStarted { app_id };
+        let stop = |app_id| Event::GameStopped { app_id };
+        emit(login(10), true);
+        emit(progress(false), true);
+        emit(start(1), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
+        emit(progress(true), true);
+        emit(start(2), true);
+        emit(stop(11), true);
+        emit(login(10), true);
+        emit(stop(2), true);
+        assert!(commands.try_recv().is_err());
+        emit(stop(1), false);
+        assert!(commands.try_recv().is_err());
+        emit(login(10), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: false })));
+        // Manually resume from a different view, then pause again.
+        emit(progress(false), true);
+        emit(start(3), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
+        emit(progress(true), true);
+        emit(progress(false), true);
+        emit(progress(true), true);
+        emit(stop(3), true);
+        emit(start(4), true);
+        emit(stop(4), true);
+        assert!(commands.try_recv().is_err());
+        // The last game closes before confirmation. Do not release the pause
+        // until the worker reports that it is suspended.
+        emit(progress(false), true);
+        emit(start(5), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
+        emit(stop(5), true);
+        assert!(commands.try_recv().is_err());
+        emit(progress(true), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: false })));
+        // Discard pending requests on logout or direct account replacement.
+        for logout in [false, true] {
+            emit(login(10), true);
+            emit(progress(false), true);
+            emit(start(6), true);
+            assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
+            emit(stop(6), true);
+            if logout {
+                emit(Event::LoggedOut { reason: "test".into() }, false);
+            }
+            emit(login(if logout { 10 } else { 11 }), true);
+            emit(progress(true), true);
+            assert!(commands.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn account_switch_updates_exclude_other_owners_active_and_queued_games() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let client = client::Client::from_sender(tx);
+        let theme = Theme::default();
+        let mut local = local::LocalState::default();
+        let mut state = client::State::default();
+        let mut registry = extensions::Registry::default();
+        let mut actions = Vec::new();
+        for id in 1..=5 {
+            local.games.push(model::InstalledGame {
+                app_id: id, name: format!("Game {}", 6-id), install_dir: Default::default(), library: Default::default(),
+                size_on_disk: 42, last_updated: None, last_update_bytes: None, last_played: None,
+                playtime_minutes: None, state: if id == 4 { InstallState::Downloading } else { InstallState::UpdateRequired },
+            });
+        }
+        state.apps = Some((1..=4).map(|id| (id, model::OwnedApp { app_id: id, ..Default::default() })).collect());
+        state.downloads.insert(1, model::DownloadStatus { app_id: 1, phase: model::DownloadPhase::Failed, ..Default::default() });
+        state.downloads.insert(2, model::DownloadStatus { app_id: 2, phase: model::DownloadPhase::Checking, paused: true, ..Default::default() });
+        state.download_queue = vec![3];
+        for enabled in [false, true] {
+            if enabled { registry.register(super::super::library::Library::default()); }
+            let mut ctx = Ctx::new(&state, &local, &theme, 1.0, &client, &mut registry, &mut actions);
+            assert_eq!(pending_updates(&mut ctx).iter().map(|g| g.app_id).collect::<Vec<_>>(), [4, 1]);
+        }
+    }
+
+    #[test]
+    fn transfer_estimates_round_up_only_for_partial_minutes() {
+        let mut d = model::DownloadStatus { download_total: 600, speed: 10, ..Default::default() };
+        assert_eq!(remaining_minutes(&d), Some(1));
+        d.download_total = 601;
+        assert_eq!(remaining_minutes(&d), Some(2));
+        d.downloaded = 601;
+        assert_eq!(remaining_minutes(&d), None);
+        d.downloaded = 0;
+        d.speed = 0;
+        assert_eq!(remaining_minutes(&d), None);
+    }
+
+    #[test]
+    fn graph_mesh_keeps_every_sample_and_shares_interior_edges() {
+        for n in [2, 20, HISTORY] {
+            let points: Vec<_> = (0..n).map(|i| egui::pos2(i as f32, (i % 7) as f32)).collect();
+            let mesh = graph_fill(&points, 10.0, egui::Color32::WHITE);
+            assert!(mesh.is_valid());
+            assert_eq!(mesh.vertices.len(), n * 2);
+            assert_eq!(mesh.indices.len(), (n - 1) * 6);
+            for (edge, point) in mesh.vertices.chunks_exact(2).zip(points) {
+                assert_eq!(edge[0].pos, point);
+                assert_eq!(edge[1].pos, egui::pos2(point.x, 10.0));
+            }
+        }
+    }
+
+    #[test]
+    fn download_metrics_and_long_queue_titles_fit_narrow_and_wide_panels() {
+        let gui = egui::Context::default();
+        ui::install_fonts(&gui);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let client = client::Client::from_sender(tx);
+        let theme = Theme::default();
+        let local = local::LocalState::default();
+        let mut registry = extensions::Registry::default();
+        let mut actions = Vec::new();
+        let mut state = client::State::default();
+        state.download_queue = vec![1, 2, 3];
+        state.apps = Some(state.download_queue.iter().map(|&id| (id, model::OwnedApp {
+            app_id: id, name: "Édition spéciale · International ".repeat(12), ..Default::default()
+        })).collect());
+        let ctx = Ctx::new(&state, &local, &theme, 1.0, &client, &mut registry, &mut actions);
+        let mut downloads = Downloads::new(Default::default());
+        for width in [340.0, 509.0, 510.0, 820.0, 1100.0] {
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 720.0));
+            let _ = gui.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    downloads.speed_card(ui, &theme, &ctx);
+                    downloads.queued(ui, &theme, &ctx, &[]);
+                    assert!(ui.min_rect().width() <= width + 1.0, "panel width {width}, used {:?}", ui.min_rect());
+                });
+            });
+        }
+    }
+
 }
 
 #[cfg(test)]

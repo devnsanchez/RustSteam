@@ -697,6 +697,7 @@ async fn online(
     // Publish family snapshots and accepted preferences in order.
     let family_gate = std::sync::Arc::new(tokio::sync::Mutex::new(()));
     let me = info.steam_id;
+    let session_credential = account.refresh_token.clone();
     let mut st = Online {
         conn: conn.clone(),
         me,
@@ -721,7 +722,7 @@ async fn online(
         verifying: HashMap::new(),
         limit_kbps: 0,
         concurrency: 16,
-        refresh_token: account.refresh_token.clone(),
+        refresh_token: session_credential,
         web: Default::default(),
         ipc: ipc_server,
         launch_tokens: HashMap::new(),
@@ -1760,6 +1761,14 @@ async fn online(
                     if st.downloads.active_id() == Some(app_id) {
                         st.auto_paused = false;
                         st.downloads.set_paused(app_id, false, sink);
+                    }
+                }
+                Some(Command::GameDownloadPause { steam_id, app_id, pause }) => {
+                    let online = st.link == Link::Online;
+                    if steam_id == st.me && st.downloads.game_pause(app_id, pause, online, sink) {
+                        // The connection can drop after the UI requested a
+                        // resume. Keep the worker suspended until reconnection.
+                        st.auto_paused = !pause && !online;
                     }
                 }
                 Some(Command::SetAutoDownloads(on)) => {

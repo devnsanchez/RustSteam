@@ -19,12 +19,13 @@ try {
     Invoke-TestsRustSteam -Paquet client -Parametres @('--features', 'image/gif', '--lib') -Filtres @(
         'launch::official_windows', 'launch::tests::regular_and_anti_cheat', 'launch::tests::rocket_league',
         'launch::tests::anti_cheat', 'launch::tests::detects_anti_cheat', 'launch::tests::auto_login',
-        'launch::tests::offline_mode_edits', 'launch::tests::host_count', 'transfers::tests::',
+        'launch::tests::offline_mode_edits', 'launch::tests::host_count', 'transfers::tests::', 'installscript::elevated::tests::',
         'download::cancel_tests::', 'download::preparation_tests::', 'account_switch_', '--test-threads=1'
     )
     Invoke-TestsRustSteam -Paquet ruststeam -Parametres @('--bin', 'ruststeam') -Filtres @(
         'accounts::', 'profile_activity::', 'profile_titles::', 'account_switch_', 'login::',
-        'links::tests::', 'pause_and_resume_clicks', 'recent::', 'tray::', 'startup::tests::', 'taskbar::', 'official_',
+        'links::tests::', 'pause_and_resume_clicks', 'download_regressions::', 'queue_buttons_move_only_the_selected_game',
+        'recent::', 'tray::', 'startup::tests::', 'taskbar::', 'official_',
         'updater::tests::', 'app::pilot::tests::', 'app::tests::desktop_style_',
         'themed_library_tests::', '--test-threads=1'
     )

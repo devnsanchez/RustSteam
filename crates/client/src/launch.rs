@@ -3130,6 +3130,7 @@ mod linux {
 
 #[cfg(windows)]
 mod win {
+    use crate::win_handles::{CloseHandle, GetExitCodeProcess};
     use std::ffi::c_void;
     use std::path::{Path, PathBuf};
 
@@ -3166,9 +3167,7 @@ mod win {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-        fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
         fn QueryFullProcessImageNameW(process: *mut c_void, flags: u32, name: *mut u16, len: *mut u32) -> i32;
-        fn CloseHandle(h: *mut c_void) -> i32;
         fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut c_void;
         fn Process32FirstW(snap: *mut c_void, entry: *mut ProcessEntry) -> i32;
         fn Process32NextW(snap: *mut c_void, entry: *mut ProcessEntry) -> i32;

@@ -22,12 +22,14 @@ pub(crate) struct Active {
     task: tokio::task::JoinHandle<Result<depot::Report, String>>,
     dest: PathBuf,
     samples: VecDeque<(Instant, u64, u64)>,
+    // Scoped to this worker only. Never persist as a manual pause.
+    paused_by_game: bool,
 }
 
 impl Active {
     pub fn new(request: InstallRequest, progress: Arc<depot::Progress>, dest: PathBuf,
                task: tokio::task::JoinHandle<Result<depot::Report, String>>) -> Self {
-        Self { request, progress, task, dest, samples: Default::default() }
+        Self { request, progress, task, dest, samples: Default::default(), paused_by_game: false }
     }
 
     pub fn report(&mut self, sink: &Sink) {
@@ -208,11 +210,31 @@ impl Transfers {
 
     pub fn set_paused(&mut self, id: AppId, pause: bool, sink: &Sink) {
         let Some(active) = self.active.as_mut().filter(|a| a.request.app_id == id) else { return };
+        active.paused_by_game = false;
         self.held.remove(&id);
         if pause { self.manual.insert(id); } else { self.manual.remove(&id); }
         active.progress.paused.store(pause, Ordering::Release);
         active.report(sink);
         self.save();
+    }
+
+    /// Return true only if this worker acquired or released its own pause.
+    /// Manual, held and connection pauses always win over stale UI commands.
+    pub fn game_pause(&mut self, id: AppId, pause: bool, online: bool, sink: &Sink) -> bool {
+        if self.should_pause(id) { return false; }
+        let Some(active) = self.active.as_mut().filter(|a| a.request.app_id == id) else { return false };
+        if active.progress.cancel.load(Ordering::Acquire) || active.progress.suspend.load(Ordering::Acquire) {
+            return false;
+        }
+        if pause {
+            if !online || active.progress.paused.load(Ordering::Acquire) { return false; }
+        } else if !active.paused_by_game {
+            return false;
+        }
+        active.paused_by_game = pause;
+        active.progress.paused.store(pause || !online, Ordering::Release);
+        active.report(sink);
+        true
     }
 
     pub fn manually_paused(&self, id: AppId) -> bool {
@@ -323,6 +345,43 @@ mod tests {
             }
         });
         Active::new(req, p, "game".into(), job)
+    }
+
+    #[tokio::test]
+    async fn game_pause_never_resumes_a_manual_pause_or_replacement_worker() {
+        let dir = scratch();
+        let path = dir.join("queue.json");
+        let mut list = Transfers::open(path.clone());
+        let sink: Sink = Arc::new(|_| {});
+        list.active = Some(worker(request(42)));
+        let first = list.active.as_ref().unwrap().progress.clone();
+        // A user command may already be queued before the game starts.
+        list.set_paused(42, true, &sink);
+        assert!(!list.game_pause(42, true, true, &sink));
+        assert!(!list.game_pause(42, false, true, &sink));
+        assert!(first.paused.load(Ordering::Acquire));
+        list.set_paused(42, false, &sink);
+        assert!(list.game_pause(42, true, true, &sink));
+        assert!(!list.game_pause(41, false, true, &sink));
+        assert!(list.game_pause(42, false, true, &sink));
+        assert!(!first.paused.load(Ordering::Acquire));
+        assert!(list.game_pause(42, true, true, &sink));
+        // Revoke ownership even when the displayed state has not caught up.
+        list.set_paused(42, true, &sink);
+        assert!(!list.game_pause(42, false, true, &sink));
+        assert!(first.paused.load(Ordering::Acquire));
+        list.set_paused(42, false, &sink);
+        assert!(list.game_pause(42, true, true, &sink));
+        list.suspend(true).await.unwrap();
+        assert!(!Transfers::open(path.clone()).manually_paused(42));
+        list.active = Some(worker(request(42)));
+        assert!(!list.game_pause(42, false, true, &sink));
+        assert!(list.game_pause(42, true, true, &sink));
+        assert!(list.game_pause(42, false, false, &sink));
+        assert!(list.active.as_ref().unwrap().progress.paused.load(Ordering::Acquire));
+        list.suspend(true).await.unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[tokio::test]
