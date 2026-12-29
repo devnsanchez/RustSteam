@@ -2,7 +2,7 @@
 
 # RustSteam
 
-**Windows x64 · 1.0.6** · [Télécharger le MSI Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
+**Windows x64 · 1.0.7** · [Télécharger le MSI Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
 
 RustSteam Desktop adopte le fond graphite, les panneaux et les commandes bleu clair de la suite RustApps. Il conserve la navigation bleue sur deux rangées, la liste compacte des jeux, les rangées de jaquettes et la barre des téléchargements de Steam. Le « R » au centre de la roue distingue le client RustSteam. Pour retrouver le style précédent, activez **RustSteam · Graphite** dans **Paramètres → Apparence**. Le style des profils se règle séparément dans **Paramètres → Bibliothèque**.
 
