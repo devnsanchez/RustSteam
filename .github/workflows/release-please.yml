@@ -2,9 +2,7 @@
 # 1. Contributors' PRs are merged into main (PR titles like "feat: …", "fix: …").
 # 2. release-please keeps one open "chore(main): release X.Y.Z" PR that bumps
 #    the version in Cargo.toml and writes CHANGELOG.md from those titles.
-# 3. Merging that release PR pushes the bumped Cargo.toml to main; `release.yml`
-#    owns tagging vX.Y.Z and publishing all Linux + Windows assets (including
-#    SDL3.dll) so the two workflows never race or clobber each other.
+# 3. Only windows-update.yml prepares signed Windows drafts, on manual dispatch.
 name: Release Please
 
 on:

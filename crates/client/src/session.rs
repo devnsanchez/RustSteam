@@ -239,6 +239,9 @@ impl Drop for SessionEvents {
 }
 
 pub async fn run(mut cmds: Cmds, sink: Sink) {
+    if !store::migrate_legacy() {
+        sink(Event::StoreError(store::MIGRATION_FAILED.into()));
+    }
     // A login command that arrived while another login was waiting.
     let mut next: Option<Command> = None;
     let storage: SharedStorageJobs = Default::default();
@@ -457,8 +460,11 @@ async fn session(login: Login, cmds: &mut Cmds, sink: &Sink, next: &mut Option<C
     };
 
     let info = logon(&conn, &mut events, &account).await?;
-    store::upsert(account.clone());
+    let saved = store::upsert(account.clone());
     sink(Event::LoggedIn { steam_id: info.steam_id, account: account.account_name.clone() });
+    if !saved {
+        sink(Event::StoreError(store::NOT_SAVED.into()));
+    }
     online(Some((conn, events, info)), cmds, sink, &account, storage, auto_downloads).await
 }
 

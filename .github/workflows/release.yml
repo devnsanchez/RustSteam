@@ -1,27 +1,14 @@
-# Releases happen when the version goes up: bump `version` in Cargo.toml and
-# push to main. If there is no tag vX.Y.Z for that version yet, this builds
-#   - Linux: RustSteam-Linux-x86_64.tar.gz (+ .sha256), an AppImage (+ .zsync + .sha256), an Arch package, a .deb, an RPM and an experimental Flatpak
-#   - Windows: the setup, a portable zip and SHA256SUMS.txt (the app's
-#     updater checks it)
-# in parallel, then tags the commit vX.Y.Z and publishes the complete set.
-# Pushes without a version bump only need the separate Build workflow.
-#
-# Run it by hand (Actions → Release → Run workflow) to build the files; on
-# main it publishes only if the version isn't released yet. Run by hand on
-# any other branch (or with "Test build" ticked) it publishes a prerelease
-# tagged vX.Y.Z-test.N for testers instead: installed copies don't update to
-# prereleases, and the real vX.Y.Z stays free for the release from main.
+# Legacy build retained for manual compatibility tests only.
+# Publication is disabled. See windows-update.yml for signed Windows drafts.
 name: Release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       test:
-        description: "Test build: publish a prerelease (always on outside main)"
+        description: "Test build only, no publication"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -205,10 +192,10 @@ jobs:
 
   publish:
     needs: [version, linux, windows]
-    if: needs.version.outputs.release == 'true'
+    if: ${{ false }} # No legacy tags or unsigned assets.
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
     steps:
       # For the changelog and Linux package recipes.
       - uses: actions/checkout@v4

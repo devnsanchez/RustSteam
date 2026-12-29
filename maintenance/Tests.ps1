@@ -17,7 +17,7 @@ try {
     if (!(Test-Path -LiteralPath 'Cargo.lock')) { throw 'Sources RustSteam introuvables.' }
     Invoke-TestsRustSteam -Paquet depot -Parametres @('--lib') -Filtres @('install::pause_tests::')
     Invoke-TestsRustSteam -Paquet client -Parametres @('--features', 'image/gif', '--lib') -Filtres @(
-        'launch::official_windows', 'launch::tests::regular_and_anti_cheat', 'launch::tests::rocket_league',
+        'store::tests::', 'launch::tests::official_preference_', 'launch::official_windows', 'launch::tests::regular_and_anti_cheat', 'launch::tests::rocket_league',
         'launch::tests::anti_cheat', 'launch::tests::detects_anti_cheat', 'launch::tests::auto_login',
         'launch::tests::offline_mode_edits', 'launch::tests::host_count', 'transfers::tests::', 'installscript::elevated::tests::',
         'download::cancel_tests::', 'download::preparation_tests::', 'account_switch_', '--test-threads=1'

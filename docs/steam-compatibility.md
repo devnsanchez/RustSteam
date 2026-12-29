@@ -6,7 +6,18 @@ RustSteam found no Steam and said "no connection to Steam" (or quit).
 
 The game page shows how a Steam game will start. RustSteam prefers the
 windowless host when online and with Steam's engine and the host helper
-available. On Linux, the official-client setting overrides that default.
+available. In Library settings, the official-client option applies to all
+Steam games for the current profile on Windows and Linux. Turning it off
+preserves the separate per-game choices on Windows.
+
+| Windows condition, in priority order | Selected route |
+|---|---|
+| Anti-cheat detected | Official Steam, regardless of earlier choices |
+| Official client requested for this profile or game | Official Steam |
+| Neither of the above | Automatic selection based on game and host availability |
+
+This describes route selection only. An individual title can still require
+a particular Steam version, account, anti-cheat service or system setup.
 
 | Route | Steam features from |
 |---|---|
@@ -15,8 +26,8 @@ available. On Linux, the official-client setting overrides that default.
 | RustSteam fallback for supported games without anti-cheat or Steam DRM | RustSteam's own 32-bit or 64-bit `steamclient` |
 | Plain start for compatible games | None |
 
-RustSteam asks for confirmation the first time it starts each detected anti-cheat
-game through the host. Continuing saves that acknowledgement for the game.
+On Windows, an earlier confirmation for a detected anti-cheat game never
+permits launching it through the windowless host.
 
 ## 1. Our steamclient (games without anti-cheat)
 
@@ -304,9 +315,8 @@ While developing, the launcher also finds
 
 ## 2. Anti-cheat and the official Steam fallback
 
-Detected anti-cheat games use Valve's engine through the windowless host or
-the official Steam client. The headless launch warning covers launch failures,
-kicks and bans.
+On Windows, detected anti-cheat games require the official Steam client.
+On Linux, where supported, a host launch can still trigger a confirmation.
 
 Detection (`launch::anti_cheat`), safe side when unsure:
 

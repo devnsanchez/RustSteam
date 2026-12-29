@@ -1108,6 +1108,12 @@ fn picker(app: &mut SteamApp, ui: &mut Ui, t: &Theme, logged_in: bool, h: f32) {
         });
     });
     ui.add_space(10.0);
+    let y = ui.cursor().top();
+    if let Some(message) = client::store::warning() {
+        ui.add(egui::Label::new(w::text(i18n::tr_dyn(message), 13.0, t.away)).wrap());
+        ui.add_space(6.0);
+    }
+    let h = (h - (ui.cursor().top() - y)).max(0.0);
     let width = ui.available_width();
     let left_w = (width * 0.389).min(335.0);
     let (r, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());

@@ -782,7 +782,7 @@ impl Extension for Library {
                 });
             });
         });
-        if !cfg!(windows) {
+        {
             let before = self.through_steam;
             super::settings::switch(ui, &t, t!("Start games through the official Steam client"), t!("RustSteam uses the windowless Steam host by default. Turn this on for games that need the official Steam client."), &mut self.through_steam);
             if self.through_steam != before {
@@ -5972,11 +5972,14 @@ mod themed_library_tests {
         let mut library = Library::default();
         library.games.insert(17, serde_json::from_str(r#"{"overlay_on":false}"#).unwrap());
         assert!(library.official_apps().is_empty());
+        library.through_steam = true;
         library.games.entry(42).or_default().official_steam = true;
         let profile = library.save().unwrap();
         library.load("{}");
         assert!(library.official_apps().is_empty());
+        assert!(!library.through_steam);
         library.load(&profile);
+        assert!(library.through_steam);
         assert_eq!(library.official_apps(), BTreeSet::from([42]));
         assert!(!library.games[&17].overlay_on);
         library.load("{}");

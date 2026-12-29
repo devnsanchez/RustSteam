@@ -2,7 +2,9 @@
 
 # RustSteam
 
-**Windows x64 · 1.0.7** · [Télécharger le MSI Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
+> Diffusion à revoir. Vérifiez les conditions de Valve avant de connecter un compte. La version du code peut différer des installateurs publiés. Vérifiez la signature de l’éditeur avant installation. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
+
+**Windows x64 · 1.0.8** · [Publications Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
 
 RustSteam Desktop adopte le fond graphite, les panneaux et les commandes bleu clair de la suite RustApps. Il conserve la navigation bleue sur deux rangées, la liste compacte des jeux, les rangées de jaquettes et la barre des téléchargements de Steam. Le « R » au centre de la roue distingue le client RustSteam. Pour retrouver le style précédent, activez **RustSteam · Graphite** dans **Paramètres → Apparence**. Le style des profils se règle séparément dans **Paramètres → Bibliothèque**.
 
@@ -15,6 +17,14 @@ Dans **Paramètres → Interface** ou **Compte** dans Big Picture, **Démarrer a
 Au démarrage puis toutes les six heures, y compris dans la zone de notification, RustPilot vérifie les publications GitHub de RustSteam. Il vous avertit si une nouvelle version stable est disponible. La mise à jour nécessite votre accord.
 
 Pour [mettre à jour cette édition Windows](docs/RustPilot.md), ouvrez le menu **RustSteam** ou **Paramètres → À propos**, puis choisissez **Mettre à jour**. RustSteam utilise l’assistant livré avec RustApps, puis la CLI RustPilot du compte. Une fois la mise à jour confirmée, l’assistant demande une fermeture normale, vérifie le MSI et relance le client. Les transferts et les jeux en cours empêchent la fermeture.
+
+## Comptes et compatibilité des jeux
+
+Dans **Paramètres → Bibliothèque**, activez **Lancer les jeux via le client Steam officiel** pour appliquer ce choix à tous les jeux Steam du profil. Quand cette option est désactivée, le réglage de chaque jeu reste disponible. Sous Windows, une détection d’anti-triche impose dans tous les cas le client officiel. Vérifiez le compte actif dans Steam et consultez la [description des modes de lancement](docs/steam-compatibility.md) si un jeu refuse de démarrer. Aucune compatibilité universelle n’est garantie.
+
+RustSteam mémorise les jetons de connexion et les données Steam Guard dans le coffre du système. Si le coffre refuse l’enregistrement ou la relecture, la session en cours peut continuer. RustSteam affiche un avertissement et peut demander une nouvelle connexion au prochain démarrage. Il ne crée pas de copie en clair des nouveaux jetons.
+
+Au démarrage, RustSteam tente de transférer vers le coffre les secrets des anciens fichiers de comptes. Sous Windows, si le transfert échoue, il tente de protéger sur place les anciens fichiers reconnus avec DPAPI pour l’utilisateur actuel, après vérification de leur relecture. Un fichier illisible ou une protection impossible peut laisser un original en clair. En cas d’avertissement, gardez le profil privé, déverrouillez le coffre et redémarrez RustSteam. Si le coffre et les anciens fichiers contiennent des valeurs différentes, RustSteam préserve les deux et suspend la migration. Les sauvegardes externes restent inchangées.
 
 ## Installation et mise à jour
 

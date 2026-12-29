@@ -58,10 +58,10 @@ pub(crate) fn mode_for_launch(app: &OwnedApp, install_dir: &Path, controller: u8
 }
 
 pub(crate) fn mode_with_host(app: &OwnedApp, install_dir: &Path, controller: u8, host_ready: bool) -> LaunchMode {
-    #[cfg(not(windows))]
-    let force_official = prefer_official();
-    #[cfg(windows)]
-    let force_official = false;
+    mode_with_preference(app, install_dir, controller, host_ready, prefer_official())
+}
+
+fn mode_with_preference(app: &OwnedApp, install_dir: &Path, controller: u8, host_ready: bool, force_official: bool) -> LaunchMode {
 
     let executable = launch_exe(app, install_dir).filter(|path| path.is_file());
     let use_host = host_ready && !force_official && executable.is_some();
@@ -72,7 +72,7 @@ pub(crate) fn mode_with_host(app: &OwnedApp, install_dir: &Path, controller: u8,
         return LaunchMode::OfficialSteam { anti_cheat };
     }
     #[cfg(windows)]
-    if OFFICIAL_APPS.lock().unwrap().contains(&app.app_id) {
+    if force_official || OFFICIAL_APPS.lock().unwrap().contains(&app.app_id) {
         return LaunchMode::OfficialSteam { anti_cheat: OFFICIAL_PREFERENCE.into() };
     }
     let steam_drm = steam_drm_marked(app.app_id) || executable.is_some_and(|exe| has_steam_drm(&exe));
@@ -2578,7 +2578,7 @@ pub fn restore_login_later() {
 
 static PREFER_OFFICIAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Linux: start every game through the official Steam client (for games
+/// Start every Steam game of this profile through the official client (for games
 /// that refuse to run without it). Off by default.
 pub fn set_prefer_official(on: bool) {
     if PREFER_OFFICIAL.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
@@ -3640,6 +3640,21 @@ mod tests {
         #[cfg(not(windows))]
         assert_eq!(protected, LaunchMode::HeadlessHost { steam_drm: false });
         assert_eq!(fallback, LaunchMode::OfficialSteam { anti_cheat: "Valve Anti-Cheat".into() });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn official_preference_covers_all_games_without_masking_anti_cheat() {
+        let path = tempfile::tempdir().unwrap();
+        let mut game = app(vec![], "game.exe");
+        game.app_id = 4_000_000_229;
+        for host in [true, false] {
+            let mode = mode_with_preference(&game, path.path(), 0, host, true);
+            assert_eq!(mode, LaunchMode::OfficialSteam { anti_cheat: OFFICIAL_PREFERENCE.into() });
+        }
+        game.categories.push(CATEGORY_VAC);
+        let mode = mode_with_preference(&game, path.path(), 0, true, true);
+        assert_eq!(mode, LaunchMode::OfficialSteam { anti_cheat: "Valve Anti-Cheat".into() });
     }
 
     #[cfg(windows)]

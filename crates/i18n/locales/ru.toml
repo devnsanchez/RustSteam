@@ -1743,6 +1743,9 @@
 "New releases" = "Новинки"
 "Home" = "Главная"
 "My profile" = "Мой профиль"
+"Some older sign-ins could not be moved to the secure store. Keep the profile private, unlock the store and restart RustSteam." = "Не удалось перенести некоторые старые данные для входа в защищённое хранилище. Не передавайте профиль другим людям. Разблокируйте хранилище и перезапустите RustSteam."
+"Secure sign-in could not be saved. You may need to sign in again next time." = "Не удалось безопасно сохранить данные для входа. При следующем запуске может потребоваться войти заново."
+"The secure store could not forget this sign-in. Unlock the store and restart RustSteam before trying again." = "Не удалось удалить данные для входа из защищённого хранилища. Разблокируйте его и перезапустите RustSteam перед следующей попыткой."
 "Start games through the official Steam client" = "Запускать игры через официальный клиент Steam"
 "RustSteam uses the windowless Steam host by default. Turn this on for games that need the official Steam client." = "По умолчанию RustSteam использует хост Steam без окна. Включите эту настройку для игр, которым нужен официальный клиент Steam."
 

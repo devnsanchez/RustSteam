@@ -6,12 +6,74 @@
 //! (Secret Service / GNOME Keyring / KWallet on Linux, Credential Manager on
 //! Windows, Keychain on macOS), encrypted and locked with the user's login.
 //!
-//! On headless or minimal Linux systems without a running Secret Service
-//! daemon, credentials gracefully fall back to a `0600` file
-//! (`credentials.json`) inside the `0700` config directory. Outside Game Mode,
-//! the first credential read tries to migrate that file to the OS store.
-//! Legacy tokens stored inline in `accounts.json` are also migrated
-//! automatically on first load.
+//! New sign-ins never fall back to a file. Only a verified keyring import
+//! can remove a legacy credential file. Metadata reads never authenticate
+//! from that file, even if the keyring is unavailable.
+
+#[cfg(windows)]
+mod protected {
+    use std::{io, path::Path, ptr};
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+    };
+
+    const MAGIC: &[u8] = b"RustSteam-DPAPI-01:";
+    // Bind the blob to the current Windows user. No machine scope or UI.
+    fn dpapi(bytes: &[u8], protect: bool) -> io::Result<Vec<u8>> {
+        let input = CRYPT_INTEGER_BLOB {
+            cbData: bytes.len().try_into().map_err(|_| io::Error::other("legacy data too large"))?,
+            pbData: bytes.as_ptr().cast_mut(),
+        };
+        let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: ptr::null_mut() };
+        // SAFETY: the input is valid for this synchronous call. Windows allocates
+        // the output, copied and freed using LocalFree before the slice expires.
+        unsafe {
+            let ok = if protect {
+                CryptProtectData(&input, ptr::null(), ptr::null(), ptr::null(), ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+            } else {
+                CryptUnprotectData(&input, ptr::null_mut(), ptr::null(), ptr::null(), ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+            };
+            if ok == 0 || output.pbData.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let value = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+            LocalFree(output.pbData.cast());
+            Ok(value)
+        }
+    }
+
+    pub(super) fn open(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+        if let Some(cipher) = bytes.strip_prefix(MAGIC) { dpapi(cipher, false) } else { Ok(bytes) }
+    }
+
+    pub(super) fn seal_existing(path: &Path) {
+        if seal(path).is_err() {
+            tracing::warn!("Could not protect pending sign-in migration; original file retained");
+        }
+    }
+
+    fn seal(path: &Path) -> io::Result<()> {
+        if !std::fs::symlink_metadata(path)?.file_type().is_file() {
+            return Err(io::Error::other("legacy sign-in file unavailable"));
+        }
+        let bytes = std::fs::read(path)?;
+        if bytes.starts_with(MAGIC) {
+            return Ok(());
+        }
+        let mut sealed = MAGIC.to_vec();
+        sealed.extend(dpapi(&bytes, true)?);
+        if open(sealed.clone())? != bytes || std::fs::read(path)? != bytes {
+            return Err(io::Error::other("could not verify sign-in migration"));
+        }
+        super::write_private_checked(path, &sealed, |tmp| {
+            if open(std::fs::read(tmp)?)? != bytes {
+                return Err(io::Error::other("could not verify protected file"));
+            }
+            Ok(())
+        })
+    }
+}
 
 use model::SteamId;
 use serde::{Deserialize, Serialize};
@@ -137,118 +199,168 @@ fn credentials_path(dir: &Path) -> PathBuf {
     dir.join("credentials.json")
 }
 
-/// The saved accounts, without credentials (see [`credentials`]).
-pub fn load() -> Vec<SavedAccount> {
-    load_with(&config_dir(), &secrets::OsKeyring)
+// Serialize the read/modify/write sequence for migration and account changes.
+// The UI may read metadata at any time without prompting to open the keyring.
+static STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> std::io::Result<T> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if !meta.file_type().is_file() => {
+            return Err(std::io::Error::other("expected a regular sign-in file"));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(e),
+    }
+    let bytes = std::fs::read(path)?;
+    #[cfg(windows)]
+    let bytes = protected::open(bytes)?;
+    serde_json::from_slice(&bytes).map_err(|_| std::io::Error::other("invalid sign-in data"))
 }
 
-fn load_with(dir: &Path, backend: &impl SecretBackend) -> Vec<SavedAccount> {
-    let mut list: Vec<SavedAccount> = std::fs::read_to_string(accounts_path(dir))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    // Files from before the credential store held the tokens in plain text:
-    // move them out into the OS keyring (or 0600 fallback file if unavailable),
-    // then rewrite accounts.json without them.
-    if list.iter().any(|a| !a.refresh_token.is_empty() || a.guard_data.is_some()) {
-        for a in &mut list {
-            if !a.refresh_token.is_empty() || a.guard_data.is_some() {
-                save_secret_with(dir, backend, &a.account_name, &a.refresh_token, a.guard_data.as_deref());
-                a.refresh_token.clear();
-                a.guard_data = None;
-            }
-        }
-        write_at(dir, &list);
+pub fn load() -> Vec<SavedAccount> {
+    load_with(&config_dir())
+}
+
+fn load_with(dir: &Path) -> Vec<SavedAccount> {
+    let mut list: Vec<SavedAccount> = read_json(&accounts_path(dir)).unwrap_or_default();
+    for a in &mut list {
+        a.refresh_token.clear();
+        a.guard_data = None;
     }
     list
 }
 
-/// A saved account with its refresh token and Steam Guard data from the
-/// credential store (or `0600` fallback file when no credential store is
-/// available). The token is empty when neither has it: the account needs its
-/// password again.
+fn has_legacy_secret(a: &SavedAccount) -> bool {
+    !a.refresh_token.is_empty() || a.guard_data.is_some()
+}
+
+/// Never overwrite an unreadable file or pending inline migration.
+fn editable_accounts(dir: &Path) -> Option<Vec<SavedAccount>> {
+    let list: Vec<SavedAccount> = read_json(&accounts_path(dir)).ok()?;
+    (!list.iter().any(has_legacy_secret)).then_some(list)
+}
+
 pub fn credentials(account: &str) -> Option<SavedAccount> {
-    static MIGRATION: std::sync::Once = std::sync::Once::new();
-    let dir = config_dir();
-    MIGRATION.call_once(|| {
-        if std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_none() {
-            migrate_fallback_with(&dir, &secrets::OsKeyring);
-        }
-    });
-    credentials_with(&dir, &secrets::OsKeyring, account)
+    credentials_with(&config_dir(), &secrets::OsKeyring, account)
 }
 
 fn credentials_with(dir: &Path, backend: &impl SecretBackend, account: &str) -> Option<SavedAccount> {
-    let mut acc = find_with(dir, backend, account)?;
-    // A fallback entry holds the last saved credentials, even if the keyring
-    // still contains an older token from before it became unavailable.
-    if let Some(fb) = fallback_store::get(dir, &acc.account_name) {
-        acc.refresh_token = fb.refresh_token;
-        acc.guard_data = fb.guard_data;
-    } else if let Ok((token, guard)) = backend.load(&acc.account_name) {
+    let mut acc = find_with(dir, account)?;
+    if let Ok((token, guard)) = backend.load(&acc.account_name) {
         acc.refresh_token = token.unwrap_or_default();
         acc.guard_data = guard;
     }
     Some(acc)
 }
 
-/// Write the account list (credentials are skipped by serde), readable
-/// only by the user.
-fn write_at(dir: &Path, list: &[SavedAccount]) {
-    let p = accounts_path(dir);
-    match serde_json::to_string_pretty(list) {
-        Ok(json) => {
-            if let Err(e) = write_private(&p, json.as_bytes()) {
-                tracing::error!("could not save accounts: {e}");
-            }
-        }
-        Err(e) => tracing::error!("could not encode accounts: {e}"),
+/// SavedAccount::serialize always omits both credential fields.
+fn write_at(dir: &Path, list: &[SavedAccount]) -> bool {
+    serde_json::to_vec_pretty(list).ok().is_some_and(|json| write_private(&accounts_path(dir), &json).is_ok())
+}
+
+fn save_verified(backend: &impl SecretBackend, account: &str, token: &str, guard: Option<&str>) -> bool {
+    let guard = guard.filter(|g| !g.is_empty());
+    backend.save(account, token, guard).is_ok()
+        && backend.load(account).is_ok_and(|(saved, extra)| {
+            saved.as_deref().unwrap_or_default() == token && extra.as_deref() == guard
+        })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacySecret {
+    refresh_token: String,
+    #[serde(default)]
+    guard_data: Option<String>,
+}
+
+/// Runs on the session worker, never on a metadata-only lookup.
+pub(crate) fn migrate_legacy() -> bool {
+    let ok = migrate_with(&config_dir(), &secrets::OsKeyring);
+    PENDING.store(!ok, Ordering::Release);
+    ok
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+static PENDING: AtomicBool = AtomicBool::new(false);
+static UNSAVED: AtomicBool = AtomicBool::new(false);
+static FORGET_ERROR: AtomicBool = AtomicBool::new(false);
+pub const MIGRATION_FAILED: &str = "Some older sign-ins could not be moved to the secure store. Keep the profile private, unlock the store and restart RustSteam.";
+pub const NOT_SAVED: &str = "Secure sign-in could not be saved. You may need to sign in again next time.";
+pub fn warning() -> Option<&'static str> {
+    if PENDING.load(Ordering::Acquire) {
+        Some(MIGRATION_FAILED)
+    } else if FORGET_ERROR.load(Ordering::Acquire) {
+        Some(FORGET_FAILED)
+    } else if UNSAVED.load(Ordering::Acquire) {
+        Some(NOT_SAVED)
+    } else {
+        None
     }
 }
 
-fn save_secret_with(dir: &Path, backend: &impl SecretBackend, account: &str, refresh_token: &str, guard_data: Option<&str>) {
-    match backend.save(account, refresh_token, guard_data) {
-        Ok(()) => {
-            let _ = fallback_store::remove(dir, account);
+fn migrate_with(dir: &Path, backend: &impl SecretBackend) -> bool {
+    let _lock = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if migrate_into_keyring(dir, backend) {
+        return true;
+    }
+    // Preserve the original data for a retry when the vault becomes available.
+    // These are pre-existing files. No new credentials are ever written here.
+    #[cfg(windows)]
+    {
+        if read_json::<Vec<SavedAccount>>(&accounts_path(dir)).is_ok_and(|list| list.iter().any(has_legacy_secret)) {
+            protected::seal_existing(&accounts_path(dir));
         }
-        Err(_) => {
-            if let Err(fe) = fallback_store::set(dir, account, refresh_token, guard_data) {
-                tracing::error!("could not save fallback credentials for {account}: {fe}");
-            }
+        if read_json::<BTreeMap<String, LegacySecret>>(&credentials_path(dir)).is_ok_and(|map| !map.is_empty()) {
+            protected::seal_existing(&credentials_path(dir));
         }
     }
+    false
 }
 
-fn migrate_fallback_with(dir: &Path, backend: &impl SecretBackend) {
-    let creds_file = credentials_path(dir);
-    if !creds_file.exists() {
-        return;
+fn migrate_into_keyring(dir: &Path, backend: &impl SecretBackend) -> bool {
+    let Ok(list) = read_json::<Vec<SavedAccount>>(&accounts_path(dir)) else { return false };
+    let path = credentials_path(dir);
+    let Ok(legacy) = read_json::<BTreeMap<String, LegacySecret>>(&path) else { return false };
+    // Never resurrect a forgotten account or accept a file with unrecognised keys.
+    if legacy.keys().any(|key| !list.iter().any(|a| a.account_name.to_lowercase() == *key)) {
+        return false;
     }
-    let mut map = fallback_store::load_all(dir);
-    if map.is_empty() {
-        let _ = std::fs::remove_file(&creds_file);
-        return;
-    }
-    let keys: Vec<String> = map.keys().cloned().collect();
-    let mut migrated = 0usize;
-    for key in keys {
-        let Some(secret) = map.get(&key) else { continue };
-        match backend.save(&key, &secret.refresh_token, secret.guard_data.as_deref()) {
-            Ok(()) => {
-                tracing::info!("migrated saved sign-in for {key} from 0600 fallback file to OS credential store");
-                map.remove(&key);
-                migrated += 1;
+    for a in &list {
+        let (token, guard) = if let Some(old) = legacy.get(&a.account_name.to_lowercase()) {
+            if (!a.refresh_token.is_empty() && old.refresh_token != a.refresh_token)
+                || matches!((&a.guard_data, &old.guard_data), (Some(a), Some(b)) if a != b) {
+                return false;
             }
-            Err(e) => {
-                tracing::debug!("OS credential store unavailable while migrating fallback credentials: {e}");
-                break;
-            }
+            (old.refresh_token.as_str(), old.guard_data.as_deref().or(a.guard_data.as_deref()))
+        } else if has_legacy_secret(a) {
+            (a.refresh_token.as_str(), a.guard_data.as_deref())
+        } else {
+            continue;
+        };
+        // There is no reliable timestamp to decide which copy is newer.
+        // If they disagree, retain both for recovery rather than guessing.
+        let Ok((current, current_guard)) = backend.load(&a.account_name) else { return false };
+        if current.as_deref().is_some_and(|t| !t.is_empty() && !token.is_empty() && t != token)
+            || matches!((current_guard.as_deref(), guard), (Some(a), Some(b)) if a != b) {
+            return false;
+        }
+        let token = if token.is_empty() { current.as_deref().unwrap_or_default() } else { token };
+        if !save_verified(backend, &a.account_name, token, guard.or(current_guard.as_deref())) {
+            return false;
         }
     }
-    if migrated > 0 {
-        if let Err(e) = fallback_store::save_all(dir, &map) {
-            tracing::warn!("could not update fallback credentials after migration: {e}");
-        }
+    if list.iter().any(has_legacy_secret) && !write_at(dir, &list) {
+        return false;
+    }
+    if legacy.is_empty() && !path.exists() {
+        return true;
+    }
+    // Never serialize even a subset of the plaintext legacy data.
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
@@ -284,6 +396,10 @@ fn open_unique_temp(dir: &Path, base_name: &str) -> std::io::Result<(std::fs::Fi
 /// Replace `path` with `bytes`, mode 0600 on Unix inside a 0700 parent dir,
 /// using a unique `O_EXCL` temporary file.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_private_checked(path, bytes, |_| Ok(()))
+}
+
+fn write_private_checked(path: &Path, bytes: &[u8], check: impl FnOnce(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing parent directory"))?;
     ensure_private_dir(dir)?;
@@ -305,7 +421,7 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         Ok(())
     })();
     drop(f);
-    if let Err(e) = res {
+    if let Err(e) = res.and_then(|_| check(&tmp)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
@@ -338,34 +454,34 @@ pub(crate) fn copy_private(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 pub fn find(account: &str) -> Option<SavedAccount> {
-    find_with(&config_dir(), &secrets::OsKeyring, account)
+    find_with(&config_dir(), account)
 }
 
-fn find_with(dir: &Path, backend: &impl SecretBackend, account: &str) -> Option<SavedAccount> {
-    load_with(dir, backend).into_iter().find(|a| a.account_name.eq_ignore_ascii_case(account))
+fn find_with(dir: &Path, account: &str) -> Option<SavedAccount> {
+    load_with(dir).into_iter().find(|a| a.account_name.eq_ignore_ascii_case(account))
 }
 
-/// Insert or update by account name, keeping fields the new value leaves
-/// empty. Its credentials go to the OS credential store, falling back to a
-/// `0600` file if no credential store daemon is available.
-pub fn upsert(acc: SavedAccount) {
-    upsert_with(&config_dir(), &secrets::OsKeyring, acc);
+/// False means the current session can continue but persistent sign-in failed.
+pub fn upsert(acc: SavedAccount) -> bool {
+    let saved = upsert_with(&config_dir(), &secrets::OsKeyring, acc);
+    UNSAVED.store(!saved, Ordering::Release);
+    saved
 }
 
-fn upsert_with(dir: &Path, backend: &impl SecretBackend, mut acc: SavedAccount) {
-    if !acc.refresh_token.is_empty() {
-        if acc.guard_data.is_none() {
-            acc.guard_data = match fallback_store::get(dir, &acc.account_name) {
-                Some(fb) => fb.guard_data,
-                None if backend.available() => backend.load(&acc.account_name).ok().and_then(|(_, guard)| guard),
-                None => None,
-            };
-        }
-        save_secret_with(dir, backend, &acc.account_name, &acc.refresh_token, acc.guard_data.as_deref());
-        acc.refresh_token.clear();
-        acc.guard_data = None;
-    }
-    let mut list = load_with(dir, backend);
+fn upsert_with(dir: &Path, backend: &impl SecretBackend, mut acc: SavedAccount) -> bool {
+    let _lock = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut list) = editable_accounts(dir) else { return false };
+    let saved = if acc.refresh_token.is_empty() {
+        true
+    } else {
+        let guard = match acc.guard_data.take() {
+            Some(data) => Ok(Some(data)),
+            None => backend.load(&acc.account_name).map(|(_, old_guard)| old_guard),
+        };
+        guard.is_ok_and(|g| save_verified(backend, &acc.account_name, &acc.refresh_token, g.as_deref()))
+    };
+    acc.refresh_token.clear();
+    acc.guard_data = None;
     if let Some(old) = list.iter().find(|a| a.account_name.eq_ignore_ascii_case(&acc.account_name)) {
         if acc.persona_name.is_empty() {
             acc.persona_name = old.persona_name.clone();
@@ -376,42 +492,43 @@ fn upsert_with(dir: &Path, backend: &impl SecretBackend, mut acc: SavedAccount) 
     }
     list.retain(|a| !a.account_name.eq_ignore_ascii_case(&acc.account_name));
     list.insert(0, acc);
-    write_at(dir, &list);
+    write_at(dir, &list) && saved
 }
 
 pub fn update(account: &str, f: impl FnOnce(&mut SavedAccount)) {
-    update_with(&config_dir(), &secrets::OsKeyring, account, f);
+    update_with(&config_dir(), account, f);
 }
 
-fn update_with(dir: &Path, backend: &impl SecretBackend, account: &str, f: impl FnOnce(&mut SavedAccount)) {
-    let mut list = load_with(dir, backend);
+fn update_with(dir: &Path, account: &str, f: impl FnOnce(&mut SavedAccount)) {
+    let _lock = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut list) = editable_accounts(dir) else { return };
     if let Some(a) = list.iter_mut().find(|a| a.account_name.eq_ignore_ascii_case(account)) {
         f(a);
-        write_at(dir, &list);
+        if !write_at(dir, &list) {
+            tracing::warn!("Failed to update account metadata");
+        }
     }
 }
 
-/// Forget an account and its credentials.
+pub const FORGET_FAILED: &str = "The secure store could not forget this sign-in. Unlock the store and restart RustSteam before trying again.";
+
+/// Do not report a successful deletion or orphan a legacy credential on failure.
 pub fn remove(account: &str) {
-    remove_with(&config_dir(), &secrets::OsKeyring, account);
+    let removed = remove_with(&config_dir(), &secrets::OsKeyring, account);
+    FORGET_ERROR.store(!removed, Ordering::Release);
 }
 
-fn remove_with(dir: &Path, backend: &impl SecretBackend, account: &str) {
-    if let Err(e) = backend.delete(account) {
-        tracing::warn!("couldn't delete the saved sign-in of {account} from OS credential store: {e}");
+fn remove_with(dir: &Path, backend: &impl SecretBackend, account: &str) -> bool {
+    let _lock = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut list) = editable_accounts(dir) else { return false };
+    if credentials_path(dir).try_exists().unwrap_or(true) || backend.delete(account).is_err() {
+        return false;
     }
-    if let Err(e) = fallback_store::remove(dir, account) {
-        tracing::warn!("couldn't delete fallback credentials for {account}: {e}");
-    }
-    let mut list = load_with(dir, backend);
     list.retain(|a| !a.account_name.eq_ignore_ascii_case(account));
-    write_at(dir, &list);
+    write_at(dir, &list)
 }
 
 trait SecretBackend {
-    fn available(&self) -> bool {
-        true
-    }
     fn load(&self, account: &str) -> Result<(Option<String>, Option<String>), String>;
     fn save(&self, account: &str, refresh_token: &str, guard_data: Option<&str>) -> Result<(), String>;
     fn delete(&self, account: &str) -> Result<(), String>;
@@ -469,10 +586,6 @@ mod secrets {
     }
 
     impl SecretBackend for OsKeyring {
-        fn available(&self) -> bool {
-            !KEYRING_UNAVAILABLE.load(Ordering::Acquire)
-        }
-
         fn load(&self, account: &str) -> Result<(Option<String>, Option<String>), String> {
             access(|| Ok((get("refresh-token", account)?, get("guard-data", account)?)))
         }
@@ -490,88 +603,6 @@ mod secrets {
                 set("guard-data", account, None)
             })
         }
-    }
-}
-
-/// `0600` file fallback used only when the OS credential store is unavailable
-/// (e.g. headless or minimal Linux without a Secret Service daemon).
-mod fallback_store {
-    use super::{BTreeMap, Path, credentials_path, write_private};
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Clone, Default, Serialize, Deserialize)]
-    pub struct StoredSecret {
-        #[serde(default)]
-        pub refresh_token: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub guard_data: Option<String>,
-    }
-
-    impl std::fmt::Debug for StoredSecret {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("StoredSecret")
-                .field("refresh_token", &"[REDACTED]")
-                .field("guard_data", &self.guard_data.as_ref().map(|_| "[REDACTED]"))
-                .finish()
-        }
-    }
-
-    pub fn load_all(dir: &Path) -> BTreeMap<String, StoredSecret> {
-        let p = credentials_path(dir);
-        match std::fs::symlink_metadata(&p) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                tracing::warn!("refusing to read symlinked fallback credentials file {}", p.display());
-                return BTreeMap::new();
-            }
-            Ok(_) => {}
-            Err(_) => return BTreeMap::new(),
-        }
-        std::fs::read_to_string(&p)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save_all(dir: &Path, map: &BTreeMap<String, StoredSecret>) -> std::io::Result<()> {
-        let p = credentials_path(dir);
-        if map.is_empty() {
-            match std::fs::remove_file(&p) {
-                Ok(()) => return Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                Err(e) => return Err(e),
-            }
-        }
-        let json = serde_json::to_string_pretty(map)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        write_private(&p, json.as_bytes())
-    }
-
-    pub fn get(dir: &Path, account: &str) -> Option<StoredSecret> {
-        load_all(dir).remove(&account.to_lowercase())
-    }
-
-    pub fn set(dir: &Path, account: &str, refresh_token: &str, guard_data: Option<&str>) -> std::io::Result<()> {
-        let mut map = load_all(dir);
-        let key = account.to_lowercase();
-        let guard = guard_data.filter(|g| !g.is_empty()).map(str::to_string);
-        if refresh_token.is_empty() && guard.is_none() {
-            map.remove(&key);
-        } else {
-            map.insert(key, StoredSecret { refresh_token: refresh_token.to_string(), guard_data: guard });
-        }
-        save_all(dir, &map)
-    }
-
-    pub fn remove(dir: &Path, account: &str) -> std::io::Result<()> {
-        let p = credentials_path(dir);
-        if !p.exists() {
-            return Ok(());
-        }
-        let mut map = load_all(dir);
-        if map.remove(&account.to_lowercase()).is_some() {
-            save_all(dir, &map)?;
-        }
-        Ok(())
     }
 }
 
@@ -597,13 +628,13 @@ mod tests {
             steam_id: 76561198000000001,
             persona_name: "Alice".into(),
             avatar_hash: None,
-            refresh_token: "eyJhbGciOi.secret_refresh".into(),
-            guard_data: Some("guard_machine_secret".into()),
+            refresh_token: "test-rt".into(),
+            guard_data: Some("test-sg".into()),
         };
         let saved_dbg = format!("{saved:?}");
         assert!(saved_dbg.contains("alice"));
-        assert!(!saved_dbg.contains("secret_refresh"), "refresh_token leaked in SavedAccount Debug: {saved_dbg}");
-        assert!(!saved_dbg.contains("guard_machine_secret"), "guard_data leaked in SavedAccount Debug: {saved_dbg}");
+        assert!(!saved_dbg.contains("test-rt"), "refresh_token leaked in SavedAccount Debug: {saved_dbg}");
+        assert!(!saved_dbg.contains("test-sg"), "guard_data leaked in SavedAccount Debug: {saved_dbg}");
     }
 
     #[cfg(unix)]
@@ -729,32 +760,14 @@ mod tests {
     }
 
     #[test]
-    fn metadata_operations_do_not_access_keyring_with_fallback_credentials() {
-        struct UnexpectedKeyring;
-        impl SecretBackend for UnexpectedKeyring {
-            fn load(&self, _: &str) -> Result<(Option<String>, Option<String>), String> { panic!("unexpected load") }
-            fn save(&self, _: &str, _: &str, _: Option<&str>) -> Result<(), String> { panic!("unexpected save") }
-            fn delete(&self, _: &str) -> Result<(), String> { panic!("unexpected delete") }
-        }
-        let dir = temp_store_dir("metadata-only");
-        upsert_with(&dir, &MockKeyring::unavailable(), sample_account("Alice", "fallback", None));
-        assert!(credentials_path(&dir).exists());
-        assert_eq!(load_with(&dir, &UnexpectedKeyring).len(), 1);
-        update_with(&dir, &UnexpectedKeyring, "alice", |acc| acc.persona_name = "changed".into());
-        assert_eq!(find_with(&dir, &UnexpectedKeyring, "alice").unwrap().persona_name, "changed");
-        assert_eq!(credentials_with(&dir, &UnexpectedKeyring, "Alice").unwrap().refresh_token, "fallback");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn stored_secret_debug_redacts_tokens() {
-        let secret = fallback_store::StoredSecret {
-            refresh_token: "super_secret_refresh".into(),
-            guard_data: Some("super_secret_guard".into()),
-        };
-        let dbg = format!("{secret:?}");
-        assert!(!dbg.contains("super_secret_refresh"), "refresh_token leaked in StoredSecret Debug: {dbg}");
-        assert!(!dbg.contains("super_secret_guard"), "guard_data leaked in StoredSecret Debug: {dbg}");
+    fn metadata_operations_never_return_legacy_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let legacy = br#"[{"account_name":"Alice","steam_id":7,"refresh_token":"secret","guard_data":"guard"}]"#;
+        std::fs::write(accounts_path(dir), legacy).unwrap();
+        assert!(!has_legacy_secret(&find_with(dir, "alice").unwrap()));
+        update_with(dir, "alice", |acc| acc.persona_name = "changed".into());
+        assert_eq!(std::fs::read(accounts_path(dir)).unwrap(), legacy);
     }
 
     #[test]
@@ -771,7 +784,7 @@ mod tests {
         assert!(!credentials_path(&dir).exists());
 
         // load() returns metadata without secrets; credentials() fetches from keyring (case-insensitive).
-        let loaded = load_with(&dir, &keyring);
+        let loaded = load_with(&dir);
         assert_eq!(loaded.len(), 1);
         assert!(loaded[0].refresh_token.is_empty());
         assert!(loaded[0].guard_data.is_none());
@@ -788,87 +801,100 @@ mod tests {
 
         // remove() clears both accounts.json and keyring.
         remove_with(&dir, &keyring, "alice");
-        assert!(load_with(&dir, &keyring).is_empty());
+        assert!(load_with(&dir).is_empty());
         assert!(keyring.entries.lock().unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn fallback_file_used_when_keyring_unavailable_and_migrated_when_available() {
-        let dir = temp_store_dir("keyring-fallback");
+    fn unavailable_keyring_does_not_create_plaintext_or_claim_success() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
         let keyring = MockKeyring::unavailable();
-
-        upsert_with(&dir, &keyring, sample_account("Alice", "fallback-tok", Some("fallback-guard")));
-
-        // accounts.json stays token-free; credentials.json holds the fallback secret with 0600 perms.
-        let accounts_raw = std::fs::read_to_string(accounts_path(&dir)).unwrap();
-        assert!(!accounts_raw.contains("fallback-tok"));
-        let creds_file = credentials_path(&dir);
-        assert!(creds_file.exists());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&creds_file).unwrap().permissions().mode() & 0o777, 0o600);
+        for guard in [None, Some("guard-1")] {
+            assert!(!upsert_with(dir, &keyring, sample_account("Alice", "tok-1", guard)));
+            assert!(!credentials_path(dir).exists());
+            for file in std::fs::read_dir(dir).unwrap() {
+                let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+                assert!(!text.contains("tok-1") && !text.contains("guard-1"));
+            }
         }
-
-        // Reading credentials while keyring is still unavailable succeeds via fallback file.
-        let creds = credentials_with(&dir, &keyring, "alice").unwrap();
-        assert_eq!(creds.refresh_token, "fallback-tok");
-        assert_eq!(creds.guard_data.as_deref(), Some("fallback-guard"));
-
-        // A later session can migrate the file when its OS keyring is available.
+        assert!(!has_legacy_secret(&credentials_with(dir, &keyring, "Alice").unwrap()));
+        assert!(!remove_with(dir, &keyring, "Alice"));
+        assert!(find_with(dir, "Alice").is_some());
         keyring.set_available(true);
-        migrate_fallback_with(&dir, &keyring);
-        assert!(!creds_file.exists(), "fallback credentials.json should be removed once migrated");
-        let migrated = credentials_with(&dir, &keyring, "alice").unwrap();
-        assert_eq!(migrated.refresh_token, "fallback-tok");
-        assert_eq!(migrated.guard_data.as_deref(), Some("fallback-guard"));
-
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(upsert_with(dir, &keyring, sample_account("Alice", "new", None)));
+        assert!(remove_with(dir, &keyring, "Alice"));
     }
 
     #[test]
-    fn legacy_accounts_json_migrates_to_keyring_or_fallback() {
-        // Case 1: OS keyring available -> legacy inline token moves into keyring.
-        let dir_kr = temp_store_dir("legacy-to-keyring");
-        let legacy_json = r#"[{
-            "account_name": "LegacyUser",
-            "steam_id": 76561198000000002,
-            "persona_name": "Legacy",
-            "avatar_hash": null,
-            "refresh_token": "legacy-refresh-1",
-            "guard_data": "legacy-guard-1"
-        }]"#;
-        write_private(&accounts_path(&dir_kr), legacy_json.as_bytes()).unwrap();
+    fn legacy_accounts_and_fallback_require_verified_migration() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let inline = br#"[{"account_name":"Alice","steam_id":7,"refresh_token":"old-1","guard_data":"guard-1"},{"account_name":"Bob","steam_id":8}]"#;
+        let old = br#"{"bob":{"refresh_token":"old-2","guard_data":"guard-2"}}"#;
+        std::fs::write(accounts_path(dir), inline).unwrap();
+        std::fs::write(credentials_path(dir), old).unwrap();
+        let keyring = MockKeyring::unavailable();
+        assert!(!migrate_with(dir, &keyring));
+        #[cfg(windows)]
+        for (path, expected) in [(accounts_path(dir), inline.as_slice()), (credentials_path(dir), old.as_slice())] {
+            let bytes = std::fs::read(path).unwrap();
+            assert!(!bytes.windows(4).any(|s| s == b"old-"));
+            assert_eq!(protected::open(bytes).unwrap(), expected);
+        }
+        for name in ["Alice", "Bob"] {
+            assert!(!has_legacy_secret(&credentials_with(dir, &keyring, name).unwrap()));
+        }
+        keyring.set_available(true);
+        assert!(migrate_with(dir, &keyring));
+        assert!(migrate_with(dir, &keyring));
+        assert!(!credentials_path(dir).exists());
+        let meta = std::fs::read_to_string(accounts_path(dir)).unwrap();
+        assert!(!meta.contains("old-") && !meta.contains("guard-"));
+        for (name, token, guard) in [("alice","old-1","guard-1"), ("BOB","old-2","guard-2")] {
+            let acc = credentials_with(dir, &keyring, name).unwrap();
+            assert_eq!(acc.refresh_token, token);
+            assert_eq!(acc.guard_data.as_deref(), Some(guard));
+        }
+    }
+
+    #[test]
+    fn malformed_or_unverified_legacy_data_is_not_destroyed() {
+        struct NoWrite;
+        impl SecretBackend for NoWrite {
+            fn load(&self, _: &str) -> Result<(Option<String>, Option<String>), String> { Ok((None, None)) }
+            fn save(&self, _: &str, _: &str, _: Option<&str>) -> Result<(), String> { Ok(()) }
+            fn delete(&self, _: &str) -> Result<(), String> { panic!("unexpected delete") }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        write_at(dir, &[sample_account("Alice", "", None)]);
+        for old in [r#"{"alice":{"refresh_token":"old"}}"#, "{", r#"{"bob":{"refresh_token":"other"}}"#] {
+            std::fs::write(credentials_path(dir), old).unwrap();
+            assert!(!migrate_with(dir, &NoWrite));
+            let raw = std::fs::read(credentials_path(dir)).unwrap();
+            #[cfg(windows)]
+            let raw = protected::open(raw).unwrap();
+            assert_eq!(raw, old.as_bytes());
+        }
+    }
+
+    #[test]
+    fn migration_does_not_overwrite_newer_keyring_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
         let keyring = MockKeyring::available();
-
-        let list = load_with(&dir_kr, &keyring);
-        assert_eq!(list.len(), 1);
-        assert!(list[0].refresh_token.is_empty());
-        assert!(!std::fs::read_to_string(accounts_path(&dir_kr)).unwrap().contains("legacy-refresh-1"));
-        assert!(!credentials_path(&dir_kr).exists());
-        let creds = credentials_with(&dir_kr, &keyring, "legacyuser").unwrap();
-        assert_eq!(creds.refresh_token, "legacy-refresh-1");
-        assert_eq!(creds.guard_data.as_deref(), Some("legacy-guard-1"));
-        let _ = std::fs::remove_dir_all(&dir_kr);
-
-        // Case 2: OS keyring unavailable -> legacy inline token moves into 0600 fallback file (not lost!).
-        let dir_fb = temp_store_dir("legacy-to-fallback");
-        write_private(&accounts_path(&dir_fb), legacy_json.as_bytes()).unwrap();
-        let no_keyring = MockKeyring::unavailable();
-
-        let list_fb = load_with(&dir_fb, &no_keyring);
-        assert_eq!(list_fb.len(), 1);
-        assert!(!std::fs::read_to_string(accounts_path(&dir_fb)).unwrap().contains("legacy-refresh-1"));
-        assert!(credentials_path(&dir_fb).exists());
-        let creds_fb = credentials_with(&dir_fb, &no_keyring, "legacyuser").unwrap();
-        assert_eq!(creds_fb.refresh_token, "legacy-refresh-1");
-        assert_eq!(creds_fb.guard_data.as_deref(), Some("legacy-guard-1"));
-
-        // Removing the account deletes the fallback file too.
-        remove_with(&dir_fb, &no_keyring, "legacyuser");
-        assert!(!credentials_path(&dir_fb).exists());
-        let _ = std::fs::remove_dir_all(&dir_fb);
+        assert!(upsert_with(dir, &keyring, sample_account("Alice", "fresh", Some("fresh-guard"))));
+        std::fs::write(credentials_path(dir), r#"{"alice":{"refresh_token":"stale"}}"#).unwrap();
+        assert!(!migrate_with(dir, &keyring));
+        assert_eq!(credentials_with(dir, &keyring, "Alice").unwrap().refresh_token, "fresh");
+        let old: BTreeMap<String, LegacySecret> = read_json(&credentials_path(dir)).unwrap();
+        assert_eq!(old["alice"].refresh_token, "stale");
+        // Once the same value has been verified, retry can finish safely.
+        keyring.save("Alice", "stale", None).unwrap();
+        assert!(migrate_with(dir, &keyring));
+        assert!(!credentials_path(dir).exists());
     }
 }
