@@ -1,4 +1,4 @@
-# RustSteam
+# <img src="assets/icon-256.png" width="40" height="40" alt="" align="absmiddle"> RustSteam
 
 RustSteam — независимый клиент Steam для Windows x64 с поддержкой нескольких учётных записей. У каждого профиля своя очередь загрузок и настройки. Для запуска некоторых игр потребуется официальный клиент Steam.
 

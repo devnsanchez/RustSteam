@@ -6,7 +6,9 @@ La première ouverture active RustSteam Desktop et les profils de style Steam si
 
 RustSteam reprend l’édition multi-comptes. Le programme s’installe dans `%LOCALAPPDATA%\Programs\RustSteam`. Le MSI conserve le code de mise à niveau `{53A789D8-506E-56F5-9BF6-8F2FB6AEC513}`. Le nom de fichier des publications automatiques conserve le préfixe `RustPilot-aurora-`, utilisé par le gestionnaire de mises à jour.
 
-Les éléments visibles de l’application portent le nom RustSteam. Le monogramme monochrome est intégré dans les menus. Le dessin en couleur de [l’icône](assets/icon.svg) est repris par le programme, l’auxiliaire de connexion, les fenêtres, la zone de notification et l’installateur. Les dix tailles du fichier ICO vont de 16 à 256 pixels.
+## Icône actuelle
+
+Les menus affichent une [manette monochrome](crates/ui/assets/ruststeam.svg) teintée selon le thème. Le programme, l’auxiliaire de connexion, les fenêtres, la zone de notification et l’installateur reprennent [la manette bleue](assets/icon.svg). Les dix tailles du fichier ICO vont de 16 à 256 pixels.
 
 ## Compatibilité
 

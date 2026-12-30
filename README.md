@@ -1,4 +1,4 @@
-# RustSteam
+# <img src="assets/icon-256.png" width="40" height="40" alt="" align="absmiddle"> RustSteam
 
 RustSteam est un **client Steam indépendant pour Windows x64**. Passez d’un compte à l’autre en gardant les préférences et la file de téléchargements de chaque profil. Certains jeux nécessitent le client Steam officiel.
 
@@ -6,7 +6,7 @@ RustSteam est un **client Steam indépendant pour Windows x64**. Passez d’un c
 
 ![Bibliothèque RustSteam du profil Horizon avec les jeux installés à gauche et les jaquettes des jeux récents à droite](docs/apercus/bibliotheque.png)
 
-*Bibliothèque de démonstration en thème bleu. Le profil fictif Horizon contient 24 jeux, dont 16 installés. La liste de gauche permet de retrouver un jeu par son nom.*
+*Bibliothèque de démonstration en thème sombre. Le profil fictif Horizon contient 24 jeux, dont 16 installés. La liste de gauche permet de retrouver un jeu par son nom.*
 
 > Diffusion à revoir. Vérifiez les conditions de Valve avant de connecter un compte. La version du code peut différer des installateurs publiés. Vérifiez la signature de l’éditeur avant installation. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
 
@@ -24,7 +24,7 @@ Les transferts affichent le pourcentage à côté de l’activité. Les tailles 
 
 ## Apparence et démarrage
 
-RustSteam Desktop adopte le fond graphite, les panneaux et les commandes bleu clair de la suite RustApps. Il conserve la navigation bleue sur deux rangées, la liste compacte des jeux, les rangées de jaquettes et la barre des téléchargements de Steam. Le « R » au centre de la roue distingue le client RustSteam. Pour retrouver le style précédent, activez **RustSteam · Graphite** dans **Paramètres → Apparence**. Le style des profils se règle séparément dans **Paramètres → Bibliothèque**.
+RustSteam Desktop adopte le fond graphite, les panneaux et les commandes bleu clair de la suite RustApps. Il conserve la navigation bleue sur deux rangées, la liste compacte des jeux, les rangées de jaquettes et la barre des téléchargements de Steam. La manette bleue de l’icône Windows reprend la forme du logo monochrome des menus. Pour retrouver le style précédent, activez **RustSteam · Graphite** dans **Paramètres → Apparence**. Le style des profils se règle séparément dans **Paramètres → Bibliothèque**.
 
 Le clic droit sur l’icône Windows donne accès aux cinq jeux récents du profil. Pour les jeux qui le nécessitent, RustSteam vérifie le compte sélectionné avant de passer par le client Steam officiel.
 
