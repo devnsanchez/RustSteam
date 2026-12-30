@@ -1,5 +1,9 @@
 # <img src="assets/icon-256.png" width="40" height="40" alt="" align="absmiddle"> RustSteam
 
+<!-- rustapps-community -->
+[English](README.en.md) · [Site officiel](https://devnsanchez.github.io/RustApps/#RustSteam) · [Discussions](https://github.com/devnsanchez/RustApps/discussions) · [Signaler un bug](https://github.com/devnsanchez/RustSteam/issues/new?template=bug.md) · [Contribuer](CONTRIBUTING.md)
+<!-- /rustapps-community -->
+
 RustSteam est un **client Steam indépendant pour Windows x64**. Passez d’un compte à l’autre en gardant les préférences et la file de téléchargements de chaque profil. Certains jeux nécessitent le client Steam officiel.
 
 [Bibliothèque et comptes](#comptes-et-compatibilité-des-jeux) · [Installation](#installation-et-mise-à-jour) · [Compilation](#compiler-sous-windows) · [Русский](README.ru.md)
