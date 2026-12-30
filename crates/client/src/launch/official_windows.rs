@@ -7,6 +7,9 @@ const STEAM: &str = r"Software\Valve\Steam";
 const DIFFERENT: &str = "Le compte de Steam ne correspond pas au profil RustSteam. Sélectionnez le même compte dans Steam, puis relancez le jeu.";
 const LOGIN: &str = "Steam attend une connexion. Vérifiez le compte et Steam Guard dans Steam, puis relancez le jeu.";
 const BUSY: &str = "Steam est occupé ou sa session n’est pas vérifiable. Terminez le jeu ou le transfert en cours, puis réessayez.";
+const ALREADY_RUNNING: &str =
+    "Ce jeu est déjà en cours d’exécution ou de lancement. Vérifiez son état dans Steam.";
+const UNKNOWN_GAME: &str = "RustSteam n’a pas pu vérifier si le jeu est déjà ouvert. Vérifiez son dossier et son état dans Steam.";
 const CANCELLED: &str = "Lancement annulé.";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,7 +69,7 @@ fn wait_session(exe: &Path, stop: &AtomicBool, timeout: Duration) -> Result<Sess
 
 // Only request a normal Steam exit. Never kill Steam, interrupt a reported
 // game/download, or shut down a client whose session has since changed.
-fn idle(exe: &Path) -> bool {
+fn idle(exe: &Path, stale_game: Option<AppId>) -> bool {
     if win::reg_dword(STEAM, "RunningAppID") != Some(0) {
         return false;
     }
@@ -78,10 +81,12 @@ fn idle(exe: &Path) -> bool {
     };
     !libraries.is_empty()
         && libraries.iter().all(|lib| {
-            win::processes_in(&lib.join("steamapps").join("common")).is_empty()
-                && local::scan_library(lib)
-                    .iter()
-                    .all(|g| g.state != model::InstallState::Downloading && !app_running(g.app_id))
+            win::checked_processes_in(&lib.join("steamapps").join("common"))
+                .is_some_and(|pids| pids.is_empty())
+                && local::scan_library(lib).iter().all(|g| {
+                    g.state != model::InstallState::Downloading
+                        && (Some(g.app_id) == stale_game || !app_running(g.app_id))
+                })
         })
 }
 
@@ -95,8 +100,13 @@ fn can_switch(old_remembered: bool, target_remembered: bool, idle: bool) -> Resu
     Ok(())
 }
 
-fn close_idle(exe: &Path, session: Session, stop: &AtomicBool) -> Result<(), String> {
-    if !idle(exe) || current(exe) != Some(session) {
+fn close_idle(
+    exe: &Path,
+    session: Session,
+    stop: &AtomicBool,
+    stale_game: Option<AppId>,
+) -> Result<(), String> {
+    if !idle(exe, stale_game) || current(exe) != Some(session) {
         return Err(BUSY.into());
     }
     check_stop(stop)?;
@@ -173,9 +183,9 @@ fn prepare(
         can_switch(
             remembered_account(old_id).is_some(),
             remembered_account(steam_id).is_some(),
-            idle(exe),
+            idle(exe, None),
         )?;
-        close_idle(exe, session, stop)?;
+        close_idle(exe, session, stop, None)?;
     }
     let session = open(exe, steam_id, offline, stop)?;
     if session.user != user {
@@ -200,8 +210,78 @@ fn dispatch(
     send()
 }
 
+// Steam can leave Apps\<id>\Running set across a crash. Never write Steam's
+// registry. Compare both preflight samples and require fresh activity after
+// -applaunch when the same flag was already set before opening Steam.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GameWatch {
+    inherited: bool,
+    follow_process: bool,
+}
+
+impl GameWatch {
+    fn before_launch(
+        app_id: AppId,
+        running: bool,
+        active: Option<AppId>,
+        process: Option<bool>,
+        previous: Option<Self>,
+    ) -> Result<Self, &'static str> {
+        if active == Some(app_id)
+            || process == Some(true)
+            || (running && previous.is_some_and(|p| !p.inherited))
+        {
+            return Err(ALREADY_RUNNING);
+        }
+        if process.is_none() || (running && active != Some(0)) {
+            return Err(UNKNOWN_GAME);
+        }
+        Ok(Self {
+            inherited: running,
+            follow_process: running,
+        })
+    }
+
+    fn sample(app_id: AppId, dir: &Path, previous: Option<Self>) -> Result<Self, &'static str> {
+        let process = game_process(dir);
+        Self::before_launch(
+            app_id,
+            app_running(app_id),
+            win::reg_dword(STEAM, "RunningAppID"),
+            process,
+            previous,
+        )
+    }
+
+    fn is_running(&mut self, running: bool, active: bool, process: impl FnOnce() -> bool) -> bool {
+        // Once the old flag clears, the next rising edge belongs to a new run.
+        self.inherited &= running;
+        active || (running && !self.inherited) || (self.follow_process && process())
+    }
+
+    fn poll(&mut self, app_id: AppId, dir: &Path) -> bool {
+        self.is_running(
+            app_running(app_id),
+            win::reg_dword(STEAM, "RunningAppID") == Some(app_id),
+            || game_process(dir) == Some(true),
+        )
+    }
+
+    fn interval(&self, normal_ms: u64) -> Duration {
+        Duration::from_millis(if self.follow_process { 1000 } else { normal_ms })
+    }
+}
+
+fn game_process(dir: &Path) -> Option<bool> {
+    if !dir.is_absolute() || !dir.is_dir() {
+        return None;
+    }
+    win::checked_processes_in(dir).map(|pids| !pids.is_empty())
+}
+
 pub(super) fn run(
     app_id: AppId,
+    install_dir: &Path,
     args: &LaunchArgs,
     steam_id: u64,
     offline: bool,
@@ -211,13 +291,15 @@ pub(super) fn run(
     let connect = safe_connect_args(&args.connect)?;
     let user = account(steam_id)?;
     let exe = steam_exe().ok_or("Steam officiel est introuvable. Installez Steam, puis connectez-vous au compte choisi dans RustSteam.")?;
-    if app_id == 0 || app_running(app_id) {
-        return Err(BUSY.into());
+    if app_id == 0 {
+        return Err("Identifiant de jeu Steam invalide.".into());
     }
     check_stop(stop)?;
     // Reserve the same Steam slot as the windowless host. No overlap,
     // double launch or concurrent change of sign-in preferences.
-    let _slot = HostCount::acquire().map_err(|_| BUSY)?;
+    let slot = HostCount::acquire()
+        .map_err(|_| "Un autre lancement Steam est en cours dans RustSteam.")?;
+    let before = GameWatch::sample(app_id, install_dir, None)?;
     swap_restore_now();
     let _restore = Restore;
     let (session, ours) = prepare(&exe, steam_id, offline, stop)?;
@@ -227,9 +309,7 @@ pub(super) fn run(
         .arg(app_id.to_string())
         .args(&opts.args)
         .args(&connect);
-    if app_running(app_id) {
-        return Err(BUSY.into());
-    }
+    let mut watch = GameWatch::sample(app_id, install_dir, Some(before))?;
     dispatch(user, session, current(&exe), stop, || {
         quiet(&mut cmd)
             .spawn()
@@ -243,22 +323,37 @@ pub(super) fn run(
         if current(&exe) != Some(session) {
             return Err(DIFFERENT.into());
         }
-        if app_running(app_id) {
+        if watch.poll(app_id, install_dir) {
             break;
         }
         if Instant::now() >= until {
             return Err("Vérifiez la mise à jour ou le message de lancement dans Steam.".into());
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(watch.interval(250));
     }
     started();
-    while app_running(app_id) && win::same_executable(session.pid, &exe) {
-        std::thread::sleep(Duration::from_millis(350));
+    while win::same_executable(session.pid, &exe) {
+        if !watch.poll(app_id, install_dir) {
+            // A protected launcher may hand off to a second executable.
+            if !watch.follow_process
+                || !wait_until_every(Duration::from_secs(2), Duration::from_millis(500), || {
+                    watch.poll(app_id, install_dir)
+                })
+            {
+                break;
+            }
+        }
+        std::thread::sleep(watch.interval(350));
     }
+    slot.begin_stopping();
     if ours && current(&exe) == Some(session) {
         // Leave a pre-existing Steam client, a new session or an active
         // transfer alone. Never close another game after a user switch.
-        let _ = close_idle(&exe, session, &AtomicBool::new(false));
+        // Only our own client can discount the exact flag that never reset.
+        // A missing process snapshot must never authorize shutdown.
+        let stale_game =
+            (watch.inherited && game_process(install_dir) == Some(false)).then_some(app_id);
+        let _ = close_idle(&exe, session, &AtomicBool::new(false), stale_game);
     }
     Ok(())
 }
@@ -267,6 +362,75 @@ pub(super) fn run(
 mod tests {
     use super::*;
     const TARGET: u64 = 76561198000000002;
+    const GAME: AppId = 252950;
+
+    #[test]
+    fn stale_running_flag_survives_steam_restart_without_faking_a_launch_or_exit() {
+        let before = GameWatch::before_launch(GAME, true, Some(0), Some(false), None).unwrap();
+        let mut watch =
+            GameWatch::before_launch(GAME, true, Some(0), Some(false), Some(before)).unwrap();
+        assert!(!watch.is_running(true, false, || false));
+        assert!(watch.is_running(true, true, || panic!("Steam already identified the game")));
+        assert!(watch.is_running(true, false, || true));
+        assert!(!watch.is_running(true, false, || false));
+    }
+
+    #[test]
+    fn clearing_the_old_flag_does_not_end_a_live_game() {
+        let mut watch = GameWatch::before_launch(GAME, true, Some(0), Some(false), None).unwrap();
+        assert!(watch.is_running(true, false, || true));
+        assert!(watch.is_running(false, false, || true));
+        assert!(!watch.is_running(false, false, || false));
+    }
+
+    #[test]
+    fn cleared_flag_can_report_a_fresh_launch() {
+        let mut watch = GameWatch::before_launch(GAME, true, Some(0), Some(false), None).unwrap();
+        assert!(!watch.is_running(false, false, || false));
+        assert!(watch.is_running(true, false, || panic!("fresh flag")));
+        assert!(!watch.is_running(false, false, || false));
+    }
+
+    #[test]
+    fn startup_cannot_mask_another_launch_in_progress() {
+        let clean = GameWatch::before_launch(GAME, false, Some(0), Some(false), None).unwrap();
+        let stale = GameWatch::before_launch(GAME, true, Some(0), Some(false), None).unwrap();
+        assert_eq!(
+            GameWatch::before_launch(GAME, true, Some(0), Some(false), Some(clean)),
+            Err(ALREADY_RUNNING)
+        );
+        for previous in [None, Some(clean), Some(stale)] {
+            for flag in [true, false] {
+                assert_eq!(
+                    GameWatch::before_launch(GAME, flag, Some(GAME), Some(false), previous),
+                    Err(ALREADY_RUNNING)
+                );
+                assert_eq!(
+                    GameWatch::before_launch(GAME, flag, Some(0), Some(true), previous),
+                    Err(ALREADY_RUNNING)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_activity_is_never_treated_as_a_stale_flag() {
+        for (active, process) in [(None, Some(false)), (Some(1), Some(false)), (Some(0), None)] {
+            assert_eq!(
+                GameWatch::before_launch(GAME, true, active, process, None),
+                Err(UNKNOWN_GAME)
+            );
+        }
+    }
+
+    #[test]
+    fn process_probe_distinguishes_empty_missing_and_active_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(game_process(dir.path()), Some(false));
+        assert_eq!(game_process(&dir.path().join("missing")), None);
+        let this_test = std::env::current_exe().unwrap();
+        assert_eq!(game_process(this_test.parent().unwrap()), Some(true));
+    }
 
     #[test]
     fn only_a_matching_stable_steam_account_can_launch() {
@@ -362,7 +526,7 @@ mod tests {
         let (same, opened_again) = prepare(&exe, steam_id, false, &stop).unwrap();
         assert!(!opened_again && same == session);
         println!("Verified reuse of existing Steam session.");
-        close_idle(&exe, session, &stop).unwrap();
+        close_idle(&exe, session, &stop, None).unwrap();
         drop(restore);
         assert!(restore_login_files() && !pending_path().exists());
         assert!(

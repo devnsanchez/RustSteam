@@ -3280,10 +3280,12 @@ impl Online {
                 self.stop_flags.insert(app_id, stop_flag.clone());
                 self.official.insert(app_id, dir.to_path_buf());
                 let (tx, sink, args, me, offline) = (exit_tx.clone(), sink.clone(), args.clone(), self.me, self.link != Link::Online);
+                #[cfg(windows)]
+                let install_dir = dir.to_path_buf();
                 tokio::task::spawn_blocking(move || {
                     let started = || sink(Event::GameStarted { app_id });
                     #[cfg(windows)]
-                    let result = launch::run_through_steam(app_id, &args, me, offline, &stop_flag, started);
+                    let result = launch::run_through_steam(app_id, &install_dir, &args, me, offline, &stop_flag, started);
                     #[cfg(not(windows))]
                     let result = launch::run_through_steam(app_id, &args, me, offline, started);
                     if let Err(e) = result {

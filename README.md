@@ -22,9 +22,11 @@ Ouvrez **Gérer les téléchargements** en bas de la bibliothèque. Le débit r�
 
 *Exemple avec des jeux fictifs. Passage Nord est en cours de téléchargement, Orbite est en pause et Vallée des dunes est en préparation.*
 
-**Windows x64 · 1.0.9** · [Publications Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
+**Windows x64 · 1.0.10** · [Publications Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
 
-Les transferts affichent le pourcentage à côté de l’activité. Les tailles inconnues restent masquées et le dernier octet doit être reçu avant l’affichage de 100 %. La version 1.0.9 a été publiée. Les essais en conditions réelles restent à compléter.
+Les transferts affichent le pourcentage à côté de l’activité. Les tailles inconnues restent masquées et le dernier octet doit être reçu avant l’affichage de 100 %.
+
+Si Steam indique encore qu’un jeu fermé est en cours d’exécution, RustSteam vérifie aussi le jeu actif et les processus de son dossier avant de lancer la partie. Les jeux protégés par Easy Anti-Cheat utilisent toujours le client Steam officiel.
 
 ## Apparence et démarrage
 

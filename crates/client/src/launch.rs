@@ -1334,8 +1334,8 @@ mod official_windows;
 /// Steam starts in its own offline mode (if it isn't running already).
 /// Errors are for the player to read.
 #[cfg(windows)]
-pub fn run_through_steam(app_id: AppId, args: &LaunchArgs, steam_id: u64, offline: bool, stop: &std::sync::atomic::AtomicBool, started: impl FnOnce()) -> Result<(), String> {
-    official_windows::run(app_id, args, steam_id, offline, stop, started)
+pub fn run_through_steam(app_id: AppId, install_dir: &Path, args: &LaunchArgs, steam_id: u64, offline: bool, stop: &std::sync::atomic::AtomicBool, started: impl FnOnce()) -> Result<(), String> {
+    official_windows::run(app_id, install_dir, args, steam_id, offline, stop, started)
 }
 
 #[cfg(not(windows))]
@@ -3317,6 +3317,11 @@ mod win {
     }
 
     pub fn processes_in(dir: &Path) -> Vec<u32> {
+        checked_processes_in(dir).unwrap_or_default()
+    }
+
+    /// An unavailable process snapshot is not proof that a game has stopped.
+    pub(super) fn checked_processes_in(dir: &Path) -> Option<Vec<u32>> {
         let want_trimmed = dir.to_string_lossy().to_lowercase();
         let want_trimmed = want_trimmed.trim_end_matches(['\\', '/']);
         let want_prefix = format!("{want_trimmed}\\");
@@ -3324,11 +3329,15 @@ mod win {
         unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snap.is_null() || snap as isize == -1 {
-                return out;
+                return None;
             }
             let mut e: ProcessEntry = std::mem::zeroed();
             e.size = std::mem::size_of::<ProcessEntry>() as u32;
             let mut ok = Process32FirstW(snap, &mut e) != 0;
+            if !ok {
+                CloseHandle(snap);
+                return None;
+            }
             while ok {
                 if let Some((true, name)) = image(e.pid) {
                     let lower = name.to_lowercase();
@@ -3338,9 +3347,10 @@ mod win {
                 }
                 ok = Process32NextW(snap, &mut e) != 0;
             }
+            let complete = std::io::Error::last_os_error().raw_os_error() == Some(18); // ERROR_NO_MORE_FILES
             CloseHandle(snap);
+            complete.then_some(out)
         }
-        out
     }
 
     /// steam.exe is running, whatever the registry says.
