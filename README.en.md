@@ -4,7 +4,7 @@
 
 RustSteam is an independent Windows x64 client for Steam. Each profile has its own library settings and download queue.
 
-> **New releases are on hold.** Check Valve’s terms before connecting an account. RustSteam is independent of Valve. Older installers may differ from the source shown here.
+> **Compatibility and distribution review.** Check Valve’s terms before connecting an account. RustSteam is independent of Valve. Published installers may differ from the source shown here.
 
 ![Fictional Horizon profile showing a game library with 24 titles and 16 installed games.](docs/apercus/bibliotheque.png)
 
