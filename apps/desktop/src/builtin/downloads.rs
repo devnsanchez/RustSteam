@@ -69,6 +69,9 @@ struct GamePause {
     /// False until the engine confirms a pause. A later manual resume from
     /// any view revokes our ownership, even if the user then pauses again.
     transfers: HashMap<model::AppId, bool>,
+    /// Once the user resumes an existing transfer, later progress reports
+    /// and other games must not trigger another pause in this play session.
+    considered: HashSet<model::AppId>,
 }
 
 impl GamePause {
@@ -79,6 +82,21 @@ impl GamePause {
             Event::LoggedIn { steam_id, .. } => {
                 if self.owner != Some(*steam_id) {
                     *self = Self { owner: Some(*steam_id), ..Default::default() };
+                } else if ctx.state.link == client::Link::Online && self.games.is_empty() {
+                    // Reconcile requests whose acknowledgement was lost.
+                    // The worker clears only pauses it owns (paused_by_game).
+                    for (app_id, _) in self.transfers.drain() {
+                        ctx.send(Command::GameDownloadPause { steam_id: *steam_id, app_id, pause: false });
+                    }
+                } else if ctx.state.link == client::Link::Online && !while_playing {
+                    // The worker can reject a queued pause if the connection
+                    // drops first. Retry once per reconnect, never on every
+                    // progress tick. A manual resume removes the entry.
+                    for (&app_id, &confirmed) in &self.transfers {
+                        if !confirmed {
+                            ctx.send(Command::GameDownloadPause { steam_id: *steam_id, app_id, pause: true });
+                        }
+                    }
                 }
                 self.resume_if_ready(ctx);
             }
@@ -89,9 +107,7 @@ impl GamePause {
                 }
                 let mut paused = false;
                 for (&id, d) in &ctx.state.downloads {
-                    if !d.paused && matches!(d.phase, model::DownloadPhase::Downloading | model::DownloadPhase::Checking)
-                        && !self.transfers.contains_key(&id)
-                    {
+                    if ctx.state.link == client::Link::Online && self.first_active(d) {
                         self.transfers.insert(id, false);
                         ctx.send(Command::GameDownloadPause { steam_id, app_id: id, pause: true });
                         paused = true;
@@ -101,22 +117,40 @@ impl GamePause {
                     ctx.toast(t!("Downloads paused while you play"));
                 }
             }
-            Event::GameStopped { app_id } if self.games.remove(app_id) => self.resume_if_ready(ctx),
+            Event::GameStopped { app_id } if self.games.remove(app_id) => {
+                if self.games.is_empty() { self.considered.clear(); }
+                self.resume_if_ready(ctx);
+            }
             Event::Download(d) => {
                 if let Some(confirmed) = self.transfers.get_mut(&d.app_id) {
+                    // While disconnected the engine suspends the transfer on
+                    // its own. This is not confirmation of our pause.
+                    if ctx.state.link != client::Link::Online { return; }
                     if d.paused {
                         *confirmed = true;
                         self.resume_if_ready(ctx);
                     } else if *confirmed {
                         self.transfers.remove(&d.app_id);
                     }
+                } else if !while_playing && !self.games.is_empty()
+                    && self.owner == Some(ctx.state.steam_id) && ctx.state.link == client::Link::Online
+                    && self.first_active(d) {
+                    self.transfers.insert(d.app_id, false);
+                    ctx.send(Command::GameDownloadPause { steam_id: ctx.state.steam_id, app_id: d.app_id, pause: true });
+                    ctx.toast(t!("Downloads paused while you play"));
                 }
             }
             Event::DownloadFinished { app_id, .. } => {
                 self.transfers.remove(app_id);
+                self.considered.remove(app_id);
             }
             _ => {}
         }
+    }
+
+    fn first_active(&mut self, d: &model::DownloadStatus) -> bool {
+        matches!(d.phase, model::DownloadPhase::Downloading | model::DownloadPhase::Checking)
+            && self.considered.insert(d.app_id) && !d.paused && !self.transfers.contains_key(&d.app_id)
     }
 
     fn resume_if_ready(&mut self, ctx: &Ctx) {
@@ -172,6 +206,12 @@ const HISTORY: usize = 120;
 fn remaining_minutes(d: &model::DownloadStatus) -> Option<u64> {
     let remaining = d.download_total.saturating_sub(d.downloaded);
     (remaining > 0 && d.speed > 0).then(|| remaining.div_ceil(d.speed).div_ceil(60))
+}
+
+/// A float rounds a nearly finished large download up to 100%. Keep the
+/// percentage exact, and distinguish an unknown size from an empty transfer.
+fn transfer_percent(done: u64, total: u64) -> Option<u8> {
+    (total != 0).then(|| (u128::from(done.min(total)) * 100 / u128::from(total)) as u8)
 }
 
 /// Reuse the shared edge of neighboring samples. A single mesh avoids seams
@@ -340,7 +380,7 @@ impl Extension for Downloads {
 
                 let mut recent: Vec<_> = ctx.local.games.iter().filter(|g| g.last_updated.is_some()).collect();
                 recent.sort_by_key(|g| std::cmp::Reverse(g.last_updated));
-                w::section(ui, &t, t!("Recently updated"), None);
+                w::section(ui, &t, &format!("{} · {}", t!("Recently updated"), t!("This PC")), None);
                 if recent.is_empty() {
                     ui.label(w::text(t!("No games installed on this PC yet."), 13.5, t.text_faint));
                 }
@@ -455,33 +495,36 @@ impl Downloads {
                         ui.set_width(width);
                         ui.add(egui::Label::new(w::text_bold(&name, 17.0, t.text)).truncate()).on_hover_text(&name);
                         // Downloading / Writing to disk / Checking existing files…
-                        ui.add(egui::Label::new(w::text_semibold(i18n::tr_dyn(d.activity()), 13.5, if d.paused { t.away } else { t.accent })).wrap());
                         // Like Steam: an update shows only its own size (0 / 6 GB),
                         // a verification how much of the game it has checked.
                         let (done, total) = d.shown();
-                        if total != 0 || !d.paused {
+                        let percent = transfer_percent(done, total);
+                        let activity = i18n::tr_dyn(d.activity());
+                        let status = match percent {
+                            Some(value) => format!("{activity}   ·   {value} %"),
+                            None => activity,
+                        };
+                        ui.add(egui::Label::new(w::text_semibold(status, 13.5, if d.paused { t.away } else { t.accent })).wrap());
+                        if percent.is_some() {
                             w::progress(ui, t, d.fraction(), width);
+                            let mut volume = format!("{} / {}", ui::bytes(done), ui::bytes(total));
+                            if !d.paused && d.phase == model::DownloadPhase::Downloading
+                                && let Some(minutes) = remaining_minutes(d) {
+                                volume.push_str("   ·   ");
+                                volume.push_str(&t!("{time} left", time = ui::playtime(minutes)));
+                            }
+                            ui.add(egui::Label::new(w::text(volume, 12.5, t.text_dim)).wrap());
+                        } else if d.paused {
+                            ui.add(egui::Label::new(w::text(t!("Files on disk will be checked when you resume."), 12.5, t.text_dim)).wrap());
                         }
-                        let line = if d.paused && total == 0 {
-                            t!("Files on disk will be checked when you resume.").to_string()
-                        } else if d.verifying() || d.paused {
-                            format!("{} / {}   ·   {}%", ui::bytes(done), ui::bytes(total), (d.fraction() * 100.0) as u32)
-                        } else {
-                            let mut rates = format!(
-                                "{} / {}   ·   {}   ·   {}",
-                                ui::bytes(done),
-                                ui::bytes(total),
+                        if !d.paused && !d.verifying() && (d.speed != 0 || d.disk_speed != 0) {
+                            let rates = format!(
+                                "{}   ·   {}",
                                 t!("network {rate}", rate = self.rate(d.speed)),
-                                // Disk in MB/s like Steam; network in the unit picked in settings.
                                 t!("disk {rate}", rate = format!("{}/s", ui::bytes(d.disk_speed)))
                             );
-                            if let Some(minutes) = remaining_minutes(d) {
-                                rates.push_str("   ·   ");
-                                rates.push_str(&t!("{time} left", time = ui::playtime(minutes)));
-                            }
-                            rates
-                        };
-                        ui.add(egui::Label::new(w::text(line, 12.5, t.text_dim)).wrap());
+                            ui.add(egui::Label::new(w::text(rates, 12.5, t.text_dim)).wrap());
+                        }
                         // The network total covers only the remaining compressed
                         // data. Files and valid partial chunks count on disk.
                         if !d.verifying() && d.download_total > 0 && d.disk_done > 0 && d.disk_total > 0 {
@@ -949,6 +992,21 @@ mod download_regressions {
         let start = |app_id| Event::GameStarted { app_id };
         let stop = |app_id| Event::GameStopped { app_id };
         emit(login(10), true);
+        // A transfer can still be preparing when the first game starts.
+        emit(Event::Download(model::DownloadStatus {
+            app_id: 37, phase: model::DownloadPhase::Preparing, ..Default::default()
+        }), true);
+        emit(start(90), true);
+        assert!(commands.try_recv().is_err());
+        emit(progress(false), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
+        emit(progress(true), true);
+        emit(progress(false), true);
+        emit(progress(false), true);
+        emit(start(91), true);
+        emit(stop(90), true);
+        emit(stop(91), true);
+        assert!(commands.try_recv().is_err(), "manual resume must survive progress and a second game");
         emit(progress(false), true);
         emit(start(1), true);
         assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
@@ -981,6 +1039,37 @@ mod download_regressions {
         emit(stop(5), true);
         assert!(commands.try_recv().is_err());
         emit(progress(true), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: false })));
+        // The game starts just before connectivity is lost. The worker
+        // rejects the first command and pauses for network reasons only.
+        emit(progress(false), true);
+        emit(start(81), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
+        emit(progress(true), false);
+        emit(login(10), false);
+        assert!(commands.try_recv().is_err());
+        emit(login(10), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
+        emit(progress(false), true);
+        emit(progress(true), true);
+        emit(login(10), true);
+        assert!(commands.try_recv().is_err());
+        emit(stop(81), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: false })));
+        // The game can also close while offline. A rejected request must
+        // never prevent the next game from pausing the same transfer.
+        emit(progress(false), true);
+        emit(start(81), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
+        emit(stop(81), false);
+        assert!(commands.try_recv().is_err());
+        emit(login(10), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: false })));
+        emit(progress(false), true);
+        emit(start(82), true);
+        assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: true })));
+        emit(progress(true), true);
+        emit(stop(82), true);
         assert!(matches!(commands.try_recv(), Ok(Command::GameDownloadPause { steam_id: 10, app_id: 37, pause: false })));
         // Discard pending requests on logout or direct account replacement.
         for logout in [false, true] {
@@ -1023,6 +1112,17 @@ mod download_regressions {
             let mut ctx = Ctx::new(&state, &local, &theme, 1.0, &client, &mut registry, &mut actions);
             assert_eq!(pending_updates(&mut ctx).iter().map(|g| g.app_id).collect::<Vec<_>>(), [4, 1]);
         }
+    }
+
+    #[test]
+    fn transfer_progress_never_rounds_up_the_last_missing_byte() {
+        assert_eq!(transfer_percent(0, 0), None);
+        assert_eq!(transfer_percent(0, 500), Some(0));
+        assert_eq!(transfer_percent(340_000_000, 1 << 30), Some(31));
+        assert_eq!(transfer_percent((1 << 30) - 1, 1 << 30), Some(99));
+        assert_eq!(transfer_percent(u64::MAX - 1, u64::MAX), Some(99));
+        assert_eq!(transfer_percent(u64::MAX, u64::MAX), Some(100));
+        assert_eq!(transfer_percent(110, 100), Some(100));
     }
 
     #[test]

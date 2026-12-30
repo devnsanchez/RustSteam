@@ -458,7 +458,7 @@
 "Checking files…" = "Vérification des fichiers…"
 "Finishing…" = "Finalisation…"
 "Paused" = "En pause"
-"{time} left" = "{time} restant(es)"
+"{time} left" = "Encore {time}"
 "Resume" = "Reprendre"
 "Pause" = "Pause"
 "Queued" = "En attente"

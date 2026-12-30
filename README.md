@@ -4,7 +4,9 @@
 
 > Diffusion à revoir. Vérifiez les conditions de Valve avant de connecter un compte. La version du code peut différer des installateurs publiés. Vérifiez la signature de l’éditeur avant installation. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
 
-**Windows x64 · 1.0.8** · [Publications Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
+**Windows x64 · 1.0.9 en préparation** · [Publications Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
+
+Les transferts affichent le pourcentage à côté de l’activité. Les tailles inconnues restent masquées et le dernier octet doit être reçu avant l’affichage de 100 %. Les essais réels et la diffusion de cette révision restent en attente.
 
 RustSteam Desktop adopte le fond graphite, les panneaux et les commandes bleu clair de la suite RustApps. Il conserve la navigation bleue sur deux rangées, la liste compacte des jeux, les rangées de jaquettes et la barre des téléchargements de Steam. Le « R » au centre de la roue distingue le client RustSteam. Pour retrouver le style précédent, activez **RustSteam · Graphite** dans **Paramètres → Apparence**. Le style des profils se règle séparément dans **Paramètres → Bibliothèque**.
 

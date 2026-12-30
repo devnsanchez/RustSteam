@@ -1,21 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="ocean" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#111d2e"/>
-      <stop offset=".36" stop-color="#051839"/>
-      <stop offset=".66" stop-color="#0a3361"/>
-      <stop offset=".86" stop-color="#0c629a"/>
-      <stop offset="1" stop-color="#1387c8"/>
-    </linearGradient>
-    <clipPath id="disc"><circle cx="128" cy="128" r="128"/></clipPath>
-  </defs>
-  <circle cx="128" cy="128" r="128" fill="url(#ocean)"/>
-  <!-- A single rim leaves enough room for the letter in the notification area. -->
-  <g clip-path="url(#disc)" fill="#fff">
-    <path fill-rule="evenodd" d="M81 144 107 96A61 61 0 1 1 168 154L121 183A37 37 0 1 1 81 144Z
-      M141 132V55H171Q202 55 202 81 202 96 186 103L206 132H181L164 106H162V132Z
-      M162 73V90H172Q182 90 182 81T172 73Z
-      M111 181a27 27 0 1 0-54 0 27 27 0 1 0 54 0Z"/>
-    <path d="M-5 115 93 163A20 20 0 1 1 76 199L-5 164Z"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+<defs><linearGradient id="aurora-0" x1=".2" y1="0" x2=".7" y2="1"><stop stop-color="#429CF6"/><stop offset="1" stop-color="#1B56B2"/></linearGradient><linearGradient id="aurora-1" x1=".2" y1="0" x2=".7" y2="1"><stop stop-color="#9ADDFF"/><stop offset="1" stop-color="#429CF6"/></linearGradient><linearGradient id="aurora-2" x1=".2" y1="0" x2=".7" y2="1"><stop stop-color="#9ADDFF"/><stop offset="1" stop-color="#429CF6"/></linearGradient></defs>
+<path fill="url(#aurora-0)" fill-rule="evenodd" d="M3 42 9 21Q12 11 22 11H42Q52 11 55 21L61 42Q64 55 54 55Q50 55 46 50L40 43H24L18 50Q14 55 10 55Q0 55 3 42ZM13 24V30H19V36H25V30H31V24H25V18H19V24ZM36 32a4 4 0 1 0 8 0 4 4 0 1 0-8 0M43 23a4 4 0 1 0 8 0 4 4 0 1 0-8 0"/>
+<path fill="url(#aurora-1)" fill-rule="evenodd" d="M4 39 9 21Q12 11 22 11H42Q48 11 51 15H23Q12 15 9 30Z"/>
+<path fill="url(#aurora-2)" fill-rule="evenodd" d="M4 39 14 39Q22 39 24 43L18 50Q14 55 10 55Q0 55 4 39Z"/>
 </svg>
