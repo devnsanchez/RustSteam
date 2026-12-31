@@ -1778,6 +1778,8 @@ impl Store {
                     ui.set_width(right_w);
                     self.relevance(ui, t, ctx, id, &d);
                     ui.add_space(12.0);
+                    super::game_friends::card(ui, t, ctx, id);
+                    ui.add_space(12.0);
                     if !d.categories.is_empty() {
                         w::card(t).show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -2097,7 +2099,6 @@ impl Store {
         let local = ctx.local.games.iter().find(|g| g.app_id == id);
         let owned = ctx.state.apps.as_ref().is_some_and(|a| a.contains_key(&id)) || local.is_some();
         let top_seller = matches!(self.front_data(), Some(Ok(front)) if front.1.iter().any(|s| s.id == "top_sellers" && s.items.iter().any(|i| i.app_id == id)));
-        let playing = ctx.state.friends_playing(id);
 
         w::card(t).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -2123,14 +2124,6 @@ impl Store {
             }
             if let Some(m) = d.metacritic.filter(|m| *m >= 75) {
                 row(ui, icons::CHECK, t.play, t!("Metacritic score: {score}", score = m));
-            }
-            if !playing.is_empty() {
-                row(ui, icons::USERS, t.in_game, t!("Friends playing right now: {n}", n = playing.len()));
-                ui.horizontal_wrapped(|ui| {
-                    for p in playing.iter().take(8) {
-                        w::avatar(ui, t, &model::art::avatar(p.avatar_hash.as_deref()), 30.0, Some(t.in_game)).on_hover_text(&p.name);
-                    }
-                });
             }
             if d.coming_soon {
                 row(ui, icons::CALENDAR, t.accent, t!("Not released yet").to_string());

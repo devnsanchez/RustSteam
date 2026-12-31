@@ -5,6 +5,7 @@ use super::focus::{Hit, Place, since};
 use super::paint::{self, Kind};
 use super::{BigPicture, ChatTarget, Frame, Page, Tab};
 use crate::app::SteamApp;
+use crate::builtin::game_friends;
 use crate::builtin::library::{Library, MainAction};
 use crate::builtin::store::Store;
 use client::Command;
@@ -977,6 +978,55 @@ fn non_steam_game(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32, i: 
     r.bottom() - top + 40.0 * s
 }
 
+fn game_friends_shelf(bp: &mut BigPicture, ui: &mut Ui, f: &Frame, id: AppId, y: &mut f32) {
+    if f.app.demo {
+        return;
+    }
+    let view = game_friends::view(ui, &f.app.state, id, |cmd| f.app.client.send(cmd));
+    if view.rows.is_empty() && view.message.is_none() {
+        return;
+    }
+    let s = f.s;
+    heading(ui, f, y, t!("Friends"));
+    if let Some(message) = &view.message {
+        let left = f.view.left() + f.pad;
+        paint::line(ui.painter(), pos2(left, *y), Align2::LEFT_TOP, message, w::font(20.0 * s), f.t.text_dim, f.view.width() - 2.0 * f.pad);
+        *y += 44.0 * s;
+    }
+    if view.rows.is_empty() {
+        return;
+    }
+    let tiles = shelf(bp, ui, f, y, "game-friends", view.rows.len(), vec2(430.0 * s, 128.0 * s), |i| {
+        Id::unique(("bp-game-friend", id, view.rows[i].steam_id))
+    });
+    for (i, r, hit) in tiles {
+        let row = &view.rows[i];
+        let shown = paint::grow(r, 1.0 + 0.03 * hit.glow);
+        if shown.intersects(ui.clip_rect()) {
+            let friend = f.app.state.personas.get(&row.steam_id);
+            let name = friend.map_or_else(|| row.steam_id.to_string(), model::Persona::display_name);
+            let color = if row.playing { f.t.in_game } else { f.t.text_dim };
+            let p = ui.painter();
+            p.rect_filled(shown, paint::radius(12.0 * s), w::mix(f.t.surface, f.t.raised, hit.glow));
+            let av = Rect::from_center_size(pos2(shown.left() + 57.0 * s, shown.center().y), vec2(74.0 * s, 74.0 * s));
+            super::menu::avatar(ui, &f.t, av, friend.and_then(|fr| fr.avatar_hash.as_deref()), color, s);
+            let x = av.right() + 20.0 * s;
+            let width = shown.right() - x - 16.0 * s;
+            let mid = shown.center().y;
+            paint::line(p, pos2(x, mid - 32.0 * s), Align2::LEFT_CENTER, &name, w::font_semibold(24.0 * s), f.t.text, width);
+            paint::line(p, pos2(x, mid), Align2::LEFT_CENTER, &game_friends::duration(row.minutes), w::font_medium(21.0 * s), f.t.text, width);
+            paint::line(p, pos2(x, mid + 30.0 * s), Align2::LEFT_CENTER, game_friends::status(row), w::font(19.0 * s), color, width);
+        }
+        if hit.focused {
+            bp.focus.ring_around(shown, 12.0 * s);
+        }
+        if hit.activated {
+            bp.open(Page::Profile(row.steam_id), f.now);
+        }
+    }
+    *y += 48.0 * s;
+}
+
 fn game(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32, id: AppId) -> f32 {
     let s = f.s;
     bp.bg_want = Some(id);
@@ -1103,6 +1153,8 @@ fn game(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32, id: AppId) ->
         paint::bar(ui, &f.t, r, got as f32 / total as f32, false);
     }
     y += 100.0 * s;
+
+    game_friends_shelf(bp, ui, f, id, &mut y);
 
     // Achievements, when Steam already sent them.
     let list = match f.app.state.achievement_list.get(&id) {
@@ -1548,6 +1600,8 @@ fn store_app(bp: &mut BigPicture, ui: &mut Ui, f: &mut Frame, top: f32, id: AppI
         }
     }
     y += 72.0 * s + 56.0 * s;
+
+    game_friends_shelf(bp, ui, f, id, &mut y);
 
     // Trailers: play over the page (A pauses, left/right seek, B closes).
     let trailers = with_store(f.app, f.actions, |st, _| st.trailers_for(id)).unwrap_or_default();

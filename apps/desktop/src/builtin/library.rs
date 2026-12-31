@@ -3259,6 +3259,11 @@ impl Library {
     }
 
     fn side_panels(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, installed: Option<&InstalledGame>, owned: Option<&model::OwnedApp>) {
+        if id & CUSTOM_ID_BIT == 0 {
+            super::game_friends::card(ui, t, ctx, id);
+            ui.add_space(12.0);
+        }
+
         // Notes.
         w::card(t).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -3266,23 +3271,6 @@ impl Library {
             ui.add_space(4.0);
             let s = self.games.entry(id).or_default();
             ui.add(egui::TextEdit::multiline(&mut s.notes).hint_text(t!("Write a note for yourself…")).desired_rows(3).desired_width(f32::INFINITY)).with_edit_menu();
-        });
-        ui.add_space(12.0);
-
-        // Friends who are playing.
-        let friends = ctx.state.friends_playing(id);
-        w::card(t).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(w::caption_text(&t, t!("FRIENDS PLAYING NOW")));
-            ui.add_space(4.0);
-            if friends.is_empty() {
-                ui.label(w::text(t!("None of your friends are playing this right now."), 13.0, t.text_faint));
-            }
-            ui.horizontal_wrapped(|ui| {
-                for p in friends {
-                    w::avatar(ui, t, &art::avatar(p.avatar_hash.as_deref()), 36.0, Some(t.in_game)).on_hover_text(&p.name);
-                }
-            });
         });
         ui.add_space(12.0);
 

@@ -1738,6 +1738,15 @@ async fn online(
                 Some(Command::CancelListing { listing_id }) => st.cancel_listing(listing_id, sink),
                 Some(Command::CancelBuyOrder { order_id }) => st.cancel_buy_order(order_id, sink),
                 Some(Command::LoadPlayerGames { steam_id, language }) => st.load_player_games(steam_id, language, sink),
+                Some(Command::LoadGameFriends { app_id }) => {
+                    if st.link == Link::Online && app_id != 0 {
+                        let (conn, sink, steam_id) = (st.conn.clone(), sink.clone(), st.me);
+                        tokio::spawn(async move {
+                            let result = crate::game_friends::load(&conn, app_id).await;
+                            sink(Event::GameFriends { steam_id, app_id, result });
+                        });
+                    }
+                }
                 Some(Command::LoadAchievementProgress { app_ids }) => st.load_achievement_progress(app_ids, sink),
                 Some(Command::LoadAchievements { app_id, language }) => st.load_achievements(app_id, language, None, sink),
                 Some(Command::CheckAchievementUnlocks { app_id, language, since, seen }) => {

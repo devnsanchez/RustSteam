@@ -9,6 +9,7 @@ mod chat_image_picker;
 pub mod chat_render;
 pub mod group_chat;
 pub(crate) mod downloads;
+pub(crate) mod game_friends;
 pub mod hub;
 pub mod inventory;
 pub mod library;

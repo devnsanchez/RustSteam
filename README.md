@@ -22,7 +22,7 @@ Ouvrez **Gérer les téléchargements** en bas de la bibliothèque. Le débit r�
 
 *Exemple avec des jeux fictifs. Passage Nord est en cours de téléchargement, Orbite est en pause et Vallée des dunes est en préparation.*
 
-**Windows x64 · 1.0.10** · [Publications Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
+**Windows x64 · 1.0.11** · [Publications Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
 
 Les transferts affichent le pourcentage à côté de l’activité. Les tailles inconnues restent masquées et le dernier octet doit être reçu avant l’affichage de 100 %.
 
@@ -41,6 +41,12 @@ Dans **Paramètres → Interface** ou **Compte** dans Big Picture, **Démarrer a
 Au démarrage puis toutes les six heures, y compris dans la zone de notification, RustPilot vérifie les publications GitHub de RustSteam. Il vous avertit si une nouvelle version stable est disponible. La mise à jour nécessite votre accord.
 
 Pour [mettre à jour cette édition Windows](docs/RustPilot.md), ouvrez le menu **RustSteam** ou **Paramètres → À propos**, puis choisissez **Mettre à jour**. RustSteam utilise l’assistant livré avec RustApps, puis la CLI RustPilot du compte. Une fois la mise à jour confirmée, l’assistant demande une fermeture normale, vérifie le MSI et relance le client. Les transferts et les jeux en cours empêchent la fermeture.
+
+## Voir qui possède un jeu
+
+Ouvrez la fiche du jeu dans la bibliothèque ou le magasin. La rubrique **Amis** indique qui possède le jeu, qui y joue en ce moment et le temps de jeu total partagé par chaque ami. Sélectionnez son nom pour ouvrir son profil. La rubrique est aussi disponible dans Big Picture.
+
+Steam peut masquer le temps de jeu ou une bibliothèque entière. La mention **A déjà joué** signifie que Steam indique une partie passée sans confirmer la possession actuelle du jeu.
 
 ## Comptes et compatibilité des jeux
 

@@ -2907,3 +2907,13 @@
 "This game has a pending download on another account. Resume it there first." = "Загрузка этой игры приостановлена в другом аккаунте. Сначала возобновите её там."
 "Help" = "Справка"
 "Classic layout with a graphite palette." = "Классический интерфейс в графитовых тонах."
+
+"Owns this game" = "Есть игра"
+"Has played" = "Уже играл"
+"Owns · In game" = "Есть игра · В игре"
+"Playtime unavailable" = "Время недоступно"
+"No friend activity visible for this game." = "Нет видимых данных о друзьях в этой игре."
+"Steam could not load your friends’ playtime." = "Steam не удалось загрузить время игры друзей."
+"Only information shared by your friends on Steam is visible." = "Видна только информация, которой друзья делятся в Steam."
+"{n} owners" = "Владеют игрой · {n}"
+"1 owner" = "Владеет игрой · 1"

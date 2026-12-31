@@ -92,6 +92,8 @@ pub struct State {
     pub inventory_apps: HashMap<SteamId, Result<Vec<model::InventoryApp>, String>>,
     /// Games on profiles (yours and friends'), or why they're hidden.
     pub player_games: crate::read_cache::ReadCache<SteamId, Result<Vec<model::PlayerGame>, String>, 32>,
+    /// Account-local Steam responses shared by the library and store.
+    pub game_friends: crate::read_cache::ReadCache<AppId, crate::game_friends::Snapshot, 32>,
     /// Your achievements per game: (unlocked, total).
     pub achievements: HashMap<AppId, (u32, u32)>,
     /// Game server details asked for with "View server info".
@@ -215,6 +217,7 @@ impl State {
             }
             Event::LoggedIn { steam_id, account } => {
                 if self.steam_id != *steam_id {
+                    self.game_friends.clear();
                     self.family = None;
                     self.family_action = None;
                 }
@@ -430,6 +433,14 @@ impl State {
             }
             Event::PlayerGames { steam_id, result } => {
                 self.player_games.insert(*steam_id, result.clone());
+            }
+            Event::GameFriends { steam_id, app_id, result } => {
+                if *steam_id == self.steam_id && self.online() {
+                    self.game_friends.insert(*app_id, crate::game_friends::Snapshot {
+                        received: std::time::Instant::now(),
+                        result: result.clone(),
+                    });
+                }
             }
             Event::Achievements { app_id, result } => {
                 if let Ok(list) = result {
@@ -834,7 +845,12 @@ impl State {
             Event::ConnectionError { message, .. } => {
                 *self = State { last_error: Some(message.clone()), ..Default::default() };
             }
-            Event::Link(l) => self.link = *l,
+            Event::Link(l) => {
+                self.link = *l;
+                if !self.online() {
+                    self.game_friends.clear();
+                }
+            }
             Event::OfflinePlaytime(list) => self.offline_playtime = list.iter().map(|&(a, total, pending)| (a, (total, pending))).collect(),
             Event::CloudPending(list) => self.cloud_pending = list.iter().copied().collect(),
             Event::CloudSkipped { .. } => {}

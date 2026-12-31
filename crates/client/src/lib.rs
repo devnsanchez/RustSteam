@@ -10,6 +10,7 @@
 
 pub mod download;
 pub mod feed;
+pub mod game_friends;
 pub mod workshop;
 pub mod hub;
 pub mod read_cache;
@@ -336,6 +337,8 @@ pub enum Command {
     CancelBuyOrder { order_id: u64 },
     /// Fetch the games on someone's profile with their playtime.
     LoadPlayerGames { steam_id: SteamId, language: String },
+    /// Fetch friend activity for one game using the signed-in account.
+    LoadGameFriends { app_id: AppId },
     /// Your achievement progress (unlocked / total) for these games.
     LoadAchievementProgress { app_ids: Vec<AppId> },
     /// A game's achievements with which ones you've unlocked.
@@ -546,6 +549,7 @@ impl std::fmt::Debug for Command {
             Command::CancelListing { listing_id } => f.debug_struct("CancelListing").field("listing_id", listing_id).finish(),
             Command::CancelBuyOrder { order_id } => f.debug_struct("CancelBuyOrder").field("order_id", order_id).finish(),
             Command::LoadPlayerGames { steam_id, language } => f.debug_struct("LoadPlayerGames").field("steam_id", steam_id).field("language", language).finish(),
+            Command::LoadGameFriends { app_id } => f.debug_struct("LoadGameFriends").field("app_id", app_id).finish(),
             Command::LoadAchievementProgress { app_ids } => f.debug_struct("LoadAchievementProgress").field("app_ids", app_ids).finish(),
             Command::LoadAchievements { app_id, language } => f.debug_struct("LoadAchievements").field("app_id", app_id).field("language", language).finish(),
             Command::CheckAchievementUnlocks { app_id, .. } => f.debug_struct("CheckAchievementUnlocks").field("app_id", app_id).finish(),
@@ -764,6 +768,7 @@ pub enum Event {
     InventoryApps { steam_id: SteamId, result: Result<Vec<model::InventoryApp>, String> },
     /// Games on a profile, or why they can't be shown ("private").
     PlayerGames { steam_id: SteamId, result: Result<Vec<model::PlayerGame>, String> },
+    GameFriends { steam_id: SteamId, app_id: AppId, result: Result<Arc<[game_friends::FriendGame]>, String> },
     /// Your achievement progress: (game, unlocked, total).
     AchievementProgress(Vec<(AppId, u32, u32)>),
     Achievements { app_id: AppId, result: Result<Vec<model::Achievement>, String> },

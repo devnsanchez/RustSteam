@@ -17,7 +17,7 @@ try {
     if (!(Test-Path -LiteralPath 'Cargo.lock')) { throw 'Sources RustSteam introuvables.' }
     Invoke-TestsRustSteam -Paquet depot -Parametres @('--lib') -Filtres @('install::pause_tests::')
     Invoke-TestsRustSteam -Paquet client -Parametres @('--features', 'image/gif', '--lib') -Filtres @(
-        'store::tests::', 'launch::tests::official_preference_', 'launch::official_windows', 'launch::tests::regular_and_anti_cheat', 'launch::tests::rocket_league',
+        'game_friends::tests::', 'store::tests::', 'launch::tests::official_preference_', 'launch::official_windows', 'launch::tests::regular_and_anti_cheat', 'launch::tests::rocket_league',
         'launch::tests::anti_cheat', 'launch::tests::detects_anti_cheat', 'launch::tests::auto_login',
         'launch::tests::offline_mode_edits', 'launch::tests::host_count', 'transfers::tests::', 'installscript::elevated::tests::',
         'download::cancel_tests::', 'download::preparation_tests::', 'account_switch_', '--test-threads=1'
@@ -27,7 +27,7 @@ try {
         'links::tests::', 'pause_and_resume_clicks', 'download_regressions::', 'queue_buttons_move_only_the_selected_game',
         'recent::', 'tray::', 'startup::tests::', 'taskbar::', 'official_',
         'updater::tests::', 'app::pilot::tests::', 'app::tests::desktop_style_',
-        'themed_library_tests::', '--test-threads=1'
+        'game_friends::tests::', 'themed_library_tests::', '--test-threads=1'
     )
     Invoke-TestsRustSteam -Paquet ui -Parametres @('--lib') -Filtres @(
         'brand::tests::', 'theme::tests::', 'widgets::markup_tests::'

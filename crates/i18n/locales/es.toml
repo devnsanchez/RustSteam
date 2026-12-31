@@ -2798,3 +2798,13 @@
 "This game has a pending download on another account. Resume it there first." = "Este juego tiene una descarga pendiente en otra cuenta. Reanúdala allí primero."
 "Help" = "Ayuda"
 "Classic layout with a graphite palette." = "Diseño clásico con una paleta de color grafito."
+
+"Owns this game" = "Tiene el juego"
+"Has played" = "Ya ha jugado"
+"Owns · In game" = "Lo tiene · Jugando"
+"Playtime unavailable" = "Tiempo no disponible"
+"No friend activity visible for this game." = "No hay actividad visible de tus amigos en este juego."
+"Steam could not load your friends’ playtime." = "Steam no pudo cargar el tiempo de juego de tus amigos."
+"Only information shared by your friends on Steam is visible." = "Solo se muestra la información que tus amigos comparten en Steam."
+"{n} owners" = "{n} propietarios"
+"1 owner" = "1 propietario"

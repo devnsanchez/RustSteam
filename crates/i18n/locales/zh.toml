@@ -2796,3 +2796,13 @@
 "This game has a pending download on another account. Resume it there first." = "此游戏在另一个帐户中有待处理的下载，请先切换至该帐户继续下载。"
 "Help" = "帮助"
 "Classic layout with a graphite palette." = "经典布局，采用石墨色调。"
+
+"Owns this game" = "已拥有"
+"Has played" = "玩过"
+"Owns · In game" = "已拥有 · 游戏中"
+"Playtime unavailable" = "时长不可用"
+"No friend activity visible for this game." = "没有可见的好友游戏记录。"
+"Steam could not load your friends’ playtime." = "Steam 无法加载好友游戏时长。"
+"Only information shared by your friends on Steam is visible." = "仅显示好友在 Steam 上分享的信息。"
+"{n} owners" = "{n} 人拥有"
+"1 owner" = "1 人拥有"
