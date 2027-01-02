@@ -34,12 +34,12 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess -or
 $case = @{
     Name='RustSteam'; Binary='ruststeam.exe'
     Key='RustPilot\Installations\aurora'; Upgrade='{53A789D8-506E-56F5-9BF6-8F2FB6AEC513}'
-    Old='1.0.10'; Baseline='246151a292ba25ed1b5205b2fd337fc76189dea99cfd9b9bae2a69d7b73a0d59'
-    Setup='6062b72886c0440073279457d376249c42254499f22710c3a2f65f1e1235b57e'
-    Exe='83357f3947c75d0df749990b3a8aa157fcb2ee9863db60d2df54843ab2d54647'
+    Old='1.0.11'; Baseline='6062b72886c0440073279457d376249c42254499f22710c3a2f65f1e1235b57e'
+    Setup='37005f1f3fddb375383468a8b8cf392fa4d117fe5e3fcccee2d57bd4549ed452'
+    Exe='5d1bdf557818f76123cbf9460752cb9540c4d4d6295bf2613d9cce7a644c73f2'
 }
 $upgrade = $Mode -eq 'upgrade'
-if ($Version -cne '1.0.11' -or $Sha256 -ne $case.Setup -or $ExeSha256 -ne $case.Exe) {
+if ($Version -cne '1.0.12' -or $Sha256 -ne $case.Setup -or $ExeSha256 -ne $case.Exe) {
     throw 'Version ou empreinte hors du périmètre validé.'
 }
 if ($upgrade) {
@@ -201,9 +201,9 @@ function Install-CheckedPackage([IO.FileStream]$Stream, [string]$ExpectedVersion
         'steamclient.dll' = '707ae4fd2a3c41d386a30ce2202c5681dbd88ba49d9585a77d954a4bef33572f'
         'steamclient32.dll' = 'e9402afb95fb4940ac592fb12fd428a41286e4805e7686177ca98095fb44fbc4'
         'steamhost.exe' = '4d6289d37291f62687503898790ed41b7d670f6f04cbb2b6119db0ea6327a7f1'
-        'ruststeam-html-helper.exe' = $ExpectedVersion -eq '1.0.10' ?
-            '8f07179dbbd9843a8e4cbf5c303c063aabbf2cdfb57c061f55697ab3b64b882f' :
-            '538c4a3db87955cdc12d717099e2630120d7e65b29b39b604c3bd67766354c5f'
+        'ruststeam-html-helper.exe' = $ExpectedVersion -eq '1.0.11' ?
+            '538c4a3db87955cdc12d717099e2630120d7e65b29b39b604c3bd67766354c5f' :
+            '7213b146f91ac8e140124d797bfa8fb2b4c2f5b58fdbb7adedb7b7a028338b1b'
     }
     if (@(Get-ChildItem -LiteralPath $directory -Force).Count -ne 8) { throw 'Contenu inattendu.' }
     foreach ($name in $files.Keys) {
@@ -226,7 +226,7 @@ try {
     $null = Register-CimIndicationEvent -SourceIdentifier $watch -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName='ruststeam.exe' OR ProcessName='ruststeam-html-helper.exe' OR ProcessName='steamhost.exe' OR ProcessName='steam.exe'"
     $subscribed = $true
     if ($upgrade) {
-        $previousHash = '59dab1b5785c47c5acc82f7a32f90f06a1a1c2b3f27a6389b29309bfdb8e191d'
+        $previousHash = '83357f3947c75d0df749990b3a8aa157fcb2ee9863db60d2df54843ab2d54647'
         $previousKey = Install-CheckedPackage $old $PreviousVersion $previousHash
         $markers = @{}
         foreach ($marker in $profiles) {
