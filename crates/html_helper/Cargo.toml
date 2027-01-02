@@ -14,5 +14,5 @@ path = "src/main.rs"
 winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
-tao = "0.33"
-wry = "0.51"
+tao = "0.37"
+wry = "0.57"

@@ -15,10 +15,10 @@ flate2.workspace = true
 futures-util.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-aes = "0.8"
-cbc = "0.1"
-ecb = "0.1"
-sha1 = "0.10"
-lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "optimization"] }
+aes = "0.9"
+cbc = "0.2"
+ecb = "0.2"
+sha1 = "0.11"
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "optimization"] }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 zip.workspace = true

@@ -11,4 +11,4 @@ publish = false
 libc = "0.2"
 
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
-sha2 = "0.10"
+sha2 = "0.11"
