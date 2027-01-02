@@ -73,6 +73,20 @@ jobs:
           "ASSET=$asset" >> $env:GITHUB_ENV
           "VERSION=$version" >> $env:GITHUB_ENV
           Write-Host "Fichier de construction avant signature · $asset"
+      - name: Contrôler le contenu du MSI demandé pour qualification
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[qualification MSI]')
+        run: |
+          python -B ./tools/check_artifact.py "$env:ASSET"
+          if ($LASTEXITCODE) { throw 'Conservation du paquet refusée.' }
+      - name: Conserver le MSI de qualification pendant un jour
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[qualification MSI]')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ruststeam-msi-${{ github.sha }}
+          path: ${{ env.ASSET }}
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
 
   package:
     if: github.repository == 'devnsanchez/RustSteam' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.RUSTSUITE_SIGNER_SHA256 != ''

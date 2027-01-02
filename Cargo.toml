@@ -5,7 +5,7 @@ members = ["apps/desktop", "apps/installer", "crates/*", "xtask"]
 default-members = ["apps/desktop", "crates/steamclient"]
 
 [workspace.package]
-version = "1.0.11" # x-release-please-version
+version = "1.0.12" # x-release-please-version
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -35,7 +35,7 @@ protox = "0.10"
 tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
-zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rsa = "0.9"
 rand = "0.8"
 base64 = "0.22"

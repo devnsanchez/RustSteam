@@ -22,7 +22,7 @@ Ouvrez **Gérer les téléchargements** en bas de la bibliothèque. Le débit r�
 
 *Exemple avec des jeux fictifs. Passage Nord est en cours de téléchargement, Orbite est en pause et Vallée des dunes est en préparation.*
 
-**Windows x64 · 1.0.11** · [Publications Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
+**Windows x64 · 1.0.12** · [Publications Windows](https://github.com/devnsanchez/RustSteam/releases/latest) · [Notes de maintenance et de restauration](ETAT-RUSTSTEAM.md)
 
 Les transferts affichent le pourcentage à côté de l’activité. Les tailles inconnues restent masquées et le dernier octet doit être reçu avant l’affichage de 100 %.
 

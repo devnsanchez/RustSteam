@@ -46,14 +46,15 @@ pub fn install_zip(zip_path: &Path, themes_dir: &Path) -> Result<ThemeMeta, Erro
         if entry.is_symlink() || is_unix_symlink(&entry) {
             continue;
         }
+        let name = entry.name()?;
         let enclosed = entry
             .enclosed_name()
-            .ok_or_else(|| Error::UnsafePath(entry.name().to_string()))?;
+            .ok_or_else(|| Error::UnsafePath(name.to_string()))?;
 
         for comp in enclosed.components() {
             match comp {
                 Component::Normal(_) => {}
-                _ => return Err(Error::UnsafePath(entry.name().to_string())),
+                _ => return Err(Error::UnsafePath(name.into_owned())),
             }
         }
 
